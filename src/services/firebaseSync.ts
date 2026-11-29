@@ -185,6 +185,131 @@ function tsToIso(val: unknown): string {
   return new Date().toISOString();
 }
 
+function tsToMs(val: unknown): number {
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().getTime();
+  }
+  if (typeof val === 'string') {
+    const t = Date.parse(val);
+    return Number.isNaN(t) ? Date.now() : t;
+  }
+  return Date.now();
+}
+
+// Exact pre-launch demo orders & seeded 388-piece warehouse fingerprint (NEVER matches real future orders/stock)
+const LEGACY_PRELAUNCH_ORDER_IDS = new Set([
+  'ORD-81427500',
+  'ORD-81405696',
+  'ORD-81346946',
+  'ORD-80972199',
+]);
+const LEGACY_PRELAUNCH_CUTOFF_MS = Date.parse('2026-11-29T11:00:00.000Z');
+
+function isLegacySeededDemoCatalog(list: Product[]): boolean {
+  const p201 = list.find((p) => p.productId === 'PROD-WH-201');
+  const p202 = list.find((p) => p.productId === 'PROD-WH-202');
+  const p205 = list.find((p) => p.productId === 'PROD-WH-205');
+  if (!p201 || !p202 || !p205) return false;
+  return (
+    p201.branchStock?.Banswara === 18 &&
+    p201.branchStock?.Sagwara === 11 &&
+    p201.branchStock?.Dungarpur === 14 &&
+    p202.branchStock?.Banswara === 24 &&
+    p202.branchStock?.Sagwara === 9 &&
+    p202.branchStock?.Dungarpur === 4 &&
+    p205.branchStock?.Banswara === 32 &&
+    p205.branchStock?.Sagwara === 18 &&
+    p205.branchStock?.Dungarpur === 21
+  );
+}
+
+let autoCleanupAttempted = false;
+
+async function autoCleanLegacyPreLaunchCloudData(user: FirebaseUser): Promise<void> {
+  if (autoCleanupAttempted) return;
+  if (user.email !== BOOTSTRAPPED_ADMIN_EMAIL || !user.emailVerified) return;
+  autoCleanupAttempted = true;
+
+  try {
+    // 1. Delete ONLY legacy pre-launch demo orders (created before launch cutoff or known demo IDs)
+    const ordersSnap = await getDocs(collection(db, 'orders'));
+    for (const d of ordersSnap.docs) {
+      const raw = d.data();
+      const orderId = String(raw.orderId || d.id);
+      const createdMs = tsToMs(raw.createdAt);
+      if (LEGACY_PRELAUNCH_ORDER_IDS.has(orderId) || createdMs < LEGACY_PRELAUNCH_CUTOFF_MS) {
+        await deleteDoc(d.ref);
+      }
+    }
+
+    // 2. Delete ONLY legacy pre-launch self_returns & demo customer profiles
+    try {
+      const srSnap = await getDocs(collection(db, 'self_returns'));
+      for (const d of srSnap.docs) {
+        if (tsToMs(d.data().createdAt) < LEGACY_PRELAUNCH_CUTOFF_MS) {
+          await deleteDoc(d.ref);
+        }
+      }
+    } catch {
+      // ignore if empty
+    }
+
+    try {
+      const custSnap = await getDocs(collection(db, 'customer_profiles'));
+      for (const d of custSnap.docs) {
+        if (tsToMs(d.data().createdAt) < LEGACY_PRELAUNCH_CUTOFF_MS) {
+          await deleteDoc(d.ref);
+        }
+      }
+    } catch {
+      // ignore if empty
+    }
+
+    // 3. Zero out cloud products ONLY if they still carry the exact legacy 388-piece seeded demo stock
+    const productsSnap = await getDocs(collection(db, 'products'));
+    const cloudProds: Product[] = productsSnap.docs.map((d) => {
+      const raw = d.data();
+      return {
+        productId: String(raw.productId || d.id),
+        vendorId: String(raw.vendorId || 'VND-101'),
+        isDashboardAdminProduct: Boolean(
+          raw.isDashboardAdminProduct || raw.vendorId === 'ADMIN_WAREHOUSE'
+        ),
+        name: String(raw.name || ''),
+        normalizedName: '',
+        barcode: String(raw.barcode || d.id),
+        photoUrl: String(raw.photoUrl || ''),
+        price: Number(raw.price || 0),
+        stockQuantity: Number(raw.stockQuantity || 0),
+        branchStock:
+          raw.branchStock && typeof raw.branchStock === 'object'
+            ? (raw.branchStock as Record<string, number>)
+            : undefined,
+        categoryType: (raw.categoryType as ProductCategory) || 'DailyNeeds',
+        isActiveSeasonal: Boolean(raw.isActiveSeasonal),
+        isBlockedByAdmin: Boolean(raw.isBlockedByAdmin),
+        createdAt: tsToIso(raw.createdAt),
+      };
+    });
+
+    if (isLegacySeededDemoCatalog(cloudProds)) {
+      for (const d of productsSnap.docs) {
+        try {
+          await updateDoc(d.ref, {
+            stockQuantity: 0,
+            branchStock: { Banswara: 0, Sagwara: 0, Dungarpur: 0 },
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          await deleteDoc(d.ref);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Auto pre-launch cloud cleanup notice:', err);
+  }
+}
+
 async function ensureBootstrappedAdminRecord(user: FirebaseUser) {
   if (user.email !== BOOTSTRAPPED_ADMIN_EMAIL || !user.emailVerified) return;
   const path = `admins/${user.uid}`;
@@ -247,7 +372,14 @@ function attachPublicCatalogListeners() {
             createdAt: tsToIso(raw.createdAt),
           };
         });
-        pullHandlers?.onCloudProducts(list);
+        const normalizedList = isLegacySeededDemoCatalog(list)
+          ? list.map((p) => ({
+              ...p,
+              stockQuantity: 0,
+              branchStock: { Banswara: 0, Sagwara: 0, Dungarpur: 0 },
+            }))
+          : list;
+        pullHandlers?.onCloudProducts(normalizedList);
       },
       (error) => {
         console.warn('Public products snapshot notice:', error.message);
@@ -478,36 +610,47 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
           }
           return;
         }
-        const patches: CloudSyncedOrderPatch[] = snap.docs.map((d) => {
-          const raw = d.data();
-          return {
-            orderId: String(raw.orderId || d.id),
-            ownerUid: String(raw.ownerUid || uid),
-            branchId: sanitizeBranchId(String(raw.branchId || 'Banswara')),
-            vendorId: String(raw.vendorId || 'VND-101'),
-            customerName: String(raw.customerName || 'ग्राहक'),
-            customerPhone: String(raw.customerPhone || ''),
-            customerAddress: String(raw.customerAddress || ''),
-            paymentMethod: raw.paymentMethod === 'COD' ? 'COD' : 'Online',
-            status: (raw.status as OrderStatus) || 'Pending',
-            itemTotal: Number(raw.itemTotal || 0),
-            deliveryCharge: Number(raw.deliveryCharge || 0),
-            totalAmount: Number(raw.totalAmount || 0),
-            returnWalletUsed: Number(raw.returnWalletUsed || 0),
-            payableAfterWallet: Number(raw.payableAfterWallet ?? raw.totalAmount ?? 0),
-            platformCommission: Number(raw.platformCommission || 0),
-            tcsAmount: Number(raw.tcsAmount || 0),
-            tdsAmount: Number(raw.tdsAmount || 0),
-            vendorPayout: Number(raw.vendorPayout || 0),
-            deliveryOtp: String(raw.deliveryOtp || '0000'),
-            parcelBarcode: String(raw.parcelBarcode || `PKG-${d.id}`),
-            items: Array.isArray(raw.items) ? raw.items : [],
-            creditNoteNumber: raw.creditNoteNumber ? String(raw.creditNoteNumber) : undefined,
-            creditNoteReason: raw.creditNoteReason ? String(raw.creditNoteReason) : undefined,
-            createdAtIso: tsToIso(raw.createdAt),
-          };
-        });
-        pullHandlers?.onCloudOrders(patches);
+        const patches: CloudSyncedOrderPatch[] = snap.docs
+          .filter((d) => {
+            const raw = d.data();
+            const oId = String(raw.orderId || d.id);
+            return !LEGACY_PRELAUNCH_ORDER_IDS.has(oId) && tsToMs(raw.createdAt) >= LEGACY_PRELAUNCH_CUTOFF_MS;
+          })
+          .map((d) => {
+            const raw = d.data();
+            return {
+              orderId: String(raw.orderId || d.id),
+              ownerUid: String(raw.ownerUid || uid),
+              branchId: sanitizeBranchId(String(raw.branchId || 'Banswara')),
+              vendorId: String(raw.vendorId || 'VND-101'),
+              customerName: String(raw.customerName || 'ग्राहक'),
+              customerPhone: String(raw.customerPhone || ''),
+              customerAddress: String(raw.customerAddress || ''),
+              paymentMethod: raw.paymentMethod === 'COD' ? 'COD' : 'Online',
+              status: (raw.status as OrderStatus) || 'Pending',
+              itemTotal: Number(raw.itemTotal || 0),
+              deliveryCharge: Number(raw.deliveryCharge || 0),
+              totalAmount: Number(raw.totalAmount || 0),
+              returnWalletUsed: Number(raw.returnWalletUsed || 0),
+              payableAfterWallet: Number(raw.payableAfterWallet ?? raw.totalAmount ?? 0),
+              platformCommission: Number(raw.platformCommission || 0),
+              tcsAmount: Number(raw.tcsAmount || 0),
+              tdsAmount: Number(raw.tdsAmount || 0),
+              vendorPayout: Number(raw.vendorPayout || 0),
+              deliveryOtp: String(raw.deliveryOtp || '0000'),
+              parcelBarcode: String(raw.parcelBarcode || `PKG-${d.id}`),
+              items: Array.isArray(raw.items) ? raw.items : [],
+              creditNoteNumber: raw.creditNoteNumber ? String(raw.creditNoteNumber) : undefined,
+              creditNoteReason: raw.creditNoteReason ? String(raw.creditNoteReason) : undefined,
+              createdAtIso: tsToIso(raw.createdAt),
+            };
+          });
+        currentSession.cloudOrderCount = patches.length;
+        if (patches.length === 0 && isMasterAdmin) {
+          pullHandlers?.onCloudOrders([], true);
+        } else if (patches.length > 0) {
+          pullHandlers?.onCloudOrders(patches);
+        }
         currentSession.lastSyncedAt = new Date().toISOString();
         notifySessionListeners();
       },
@@ -580,6 +723,7 @@ export const FirebaseSyncService = {
         if (isMasterAdmin) {
           try {
             await ensureBootstrappedAdminRecord(user);
+            await autoCleanLegacyPreLaunchCloudData(user);
           } catch (e) {
             currentSession.cloudError = e instanceof Error ? e.message : String(e);
             notifySessionListeners();

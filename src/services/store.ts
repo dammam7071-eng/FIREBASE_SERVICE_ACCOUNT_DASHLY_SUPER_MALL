@@ -1678,7 +1678,7 @@ export const INITIAL_RIDER_DUTY_CHECKINS: RiderDutyCheckInRecord[] = [
 ];
 
 // In-Memory Global State with LocalStorage Persistence (Fresh 0-0 Production Launch)
-const STORAGE_KEY = 'DASHLY_SUPER_MALL_STATE_V3_FRESH';
+const STORAGE_KEY = 'DASHLY_SUPER_MALL_STATE_V4_ZERO_LAUNCH';
 
 export const INITIAL_CUSTOMER_PROFILE: CustomerProfile = {
   isRegistered: false,
