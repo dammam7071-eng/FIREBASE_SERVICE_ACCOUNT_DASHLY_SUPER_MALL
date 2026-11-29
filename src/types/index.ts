@@ -322,6 +322,9 @@ export interface CustomerProfile {
   name: string;
   phone: string;
   address: string;
+  addressLabel?: 'Home' | 'Work' | 'Other';
+  houseFloor?: string;
+  directions?: string;
   selectedBranchId: string;
   homeTown?: string;
   homeLocation?: LocationCoords;

@@ -128,6 +128,16 @@ export default function App() {
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<Order | null>(null);
   const [cartCount, setCartCount] = useState(0);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+  const [isMapsQuotaExceeded, setIsMapsQuotaExceeded] = useState(false);
+
+  // Listen for Google Maps Platform Demo Key quota exhaustion events
+  useEffect(() => {
+    const onQuotaExceeded = () => setIsMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    };
+  }, []);
 
   // Subscribe to central store updates
   useEffect(() => {
@@ -163,10 +173,34 @@ export default function App() {
   return (
     <LanguageProvider>
       <div
-        className={`min-h-screen flex flex-col text-slate-900 transition-colors duration-300 ${
+        className={`min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900 transition-colors duration-300 ${
           PORTAL_BG_CLASSES[currentMode] || PORTAL_BG_CLASSES.customer
         }`}
       >
+        {isMapsQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsMapsQuotaExceeded(false)}
+              aria-label="Dismiss notice"
+              className="p-1 rounded hover:bg-amber-200/60 text-amber-900 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* 3-Zone Top Navigation Bar */}
       <Navbar
         currentMode={currentMode}

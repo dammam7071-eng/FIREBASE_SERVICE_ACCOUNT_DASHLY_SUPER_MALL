@@ -45,6 +45,10 @@ import {
   ExternalLink,
   Package,
   Cloud,
+  Trash2,
+  ChevronDown,
+  LayoutGrid,
+  ShoppingCart,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Product, ProductCategory, Order, CustomerProfile, User, WAREHOUSE_COUNTER_LOCATIONS } from '../types';
@@ -59,6 +63,7 @@ import {
 } from '../services/store';
 import { FirebaseSyncService, CloudSessionState } from '../services/firebaseSync';
 import { CartDrawer } from './CartDrawer';
+import { NoonLocationAddressFlow, SavedNoonAddressPayload } from './NoonLocationAddressFlow';
 import { DeliveryTimer } from './DeliveryTimer';
 import { LiveScooterRiderTracker } from './LiveScooterRiderTracker';
 import { useLanguage } from '../services/languageContext';
@@ -423,6 +428,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isLocationFlowOpen, setIsLocationFlowOpen] = useState(false);
+  const [locationFlowStep, setLocationFlowStep] = useState<'map' | 'details'>('map');
+  const [pendingCheckoutAfterLocation, setPendingCheckoutAfterLocation] = useState(false);
+  const [dismissedTopFarBanner, setDismissedTopFarBanner] = useState(false);
   const [customerDistanceKM, setCustomerDistanceKM] = useState<number>(1.2);
   const [showCustomerMenu, setShowCustomerMenu] = useState(false);
   const [expandedMenuItem, setExpandedMenuItem] = useState<string | null>(null);
@@ -1019,6 +1028,66 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     });
   };
 
+  const openNoonLocationPicker = (step: 'map' | 'details' = 'map', proceedToCheckout = false) => {
+    setLocationFlowStep(step);
+    setPendingCheckoutAfterLocation(proceedToCheckout);
+    setIsLocationFlowOpen(true);
+  };
+
+  const handleStartNoonCheckout = () => {
+    setDrawerOpen(false);
+    const hasSavedAddress = Boolean(
+      customerProfile.termsAccepted &&
+        (customerAddress || customerProfile.address || '').trim() &&
+        (customerPhone || customerProfile.phone || '').replace(/\D/g, '').length >= 10
+    );
+    if (!hasSavedAddress) {
+      openNoonLocationPicker('map', true);
+      return;
+    }
+    setIsCheckoutOpen(true);
+  };
+
+  const handleSaveNoonAddress = (payload: SavedNoonAddressPayload) => {
+    MallStore.registerCustomer({
+      name: payload.receiverName,
+      phone: payload.receiverPhone,
+      address: payload.fullAddress,
+      branchId: payload.branchId,
+      homeLocation: { latitude: payload.latitude, longitude: payload.longitude },
+      homeTown: payload.areaName,
+      termsAccepted: true,
+    });
+    MallStore.updateCustomerProfile({
+      addressLabel: payload.addressLabel,
+      houseFloor: payload.houseFloor,
+      directions: payload.directions,
+      address: payload.fullAddress,
+      homeTown: payload.areaName,
+      homeLocation: { latitude: payload.latitude, longitude: payload.longitude },
+      name: payload.receiverName,
+      phone: payload.receiverPhone,
+    });
+    setCustomerName(payload.receiverName);
+    setCustomerPhone(payload.receiverPhone);
+    setCustomerAddress(payload.fullAddress);
+    setSelectedAddressMode('permanent');
+    setIsLocationFlowOpen(false);
+
+    if (pendingCheckoutAfterLocation && cartItemCount > 0) {
+      setPendingCheckoutAfterLocation(false);
+      setIsCheckoutOpen(true);
+    } else {
+      setPendingCheckoutAfterLocation(false);
+      setOrderSuccessMessage(
+        isHindi
+          ? `📍 डिलीवरी पता (${payload.addressLabel} - ${payload.areaName}) पिन व सेव हो गया!`
+          : `📍 Delivery location (${payload.addressLabel} - ${payload.areaName}) pinned & saved!`
+      );
+      setTimeout(() => setOrderSuccessMessage(null), 5000);
+    }
+  };
+
   const handlePlaceOrder = () => {
     if (cartItemsList.length === 0) return;
 
@@ -1179,19 +1248,78 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-28 md:pb-10 space-y-5 sm:space-y-8 overflow-x-clip">
+      {/* Noon-Style Top Delivery Pin Location Bar (1-Tap Google Maps Pin Picker) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-3 py-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => openNoonLocationPicker('map', false)}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+          >
+            <span className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="text-xs sm:text-sm font-black text-slate-950 shrink-0">
+                  {customerProfile.addressLabel || (isHindi ? 'घर' : 'Home')} -
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-600 truncate">
+                  {customerAddress || activeDeliveryLabel}
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-500 shrink-0 group-hover:text-emerald-700" />
+              </div>
+              <div className="text-[10.5px] font-semibold text-emerald-700 truncate">
+                ⚡ {activeBranchObj.name.split(' ')[0]} · 30–50 {isHindi ? 'मिनट डिलीवरी' : 'Min Express'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openNoonLocationPicker('map', false)}
+            className="px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-[11px] shrink-0 cursor-pointer"
+          >
+            {isHindi ? '📍 पिन बदलें' : '📍 Change'}
+          </button>
+        </div>
+
+        {isOutOfCircle && !dismissedTopFarBanner && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-slate-100 border border-slate-200 text-[11.5px] text-slate-800">
+            <button
+              type="button"
+              onClick={() => openNoonLocationPicker('map', false)}
+              className="truncate font-semibold text-left flex-1 cursor-pointer"
+            >
+              {isHindi
+                ? 'आप इस लोकेशन से दूर हैं (15 KM से बाहर) · मैप पिन अपडेट करें'
+                : 'You seem far away from this location · Tap to update pin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedTopFarBanner(true)}
+              aria-label="Dismiss location warning"
+              className="p-0.5 text-slate-500 hover:text-slate-900 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Success Notification Alert */}
       {orderSuccessMessage && (
-        <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 p-4 rounded-xl flex items-center justify-between shadow-sm animate-in fade-in duration-200">
-          <div className="flex items-center gap-3">
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 p-3.5 rounded-xl flex items-center justify-between gap-2 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-center gap-2.5 min-w-0">
             <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-            <p className="text-sm font-medium">{orderSuccessMessage}</p>
+            <p className="text-xs sm:text-sm font-medium break-words">{orderSuccessMessage}</p>
           </div>
           <button
             onClick={() => setOrderSuccessMessage(null)}
-            className="text-emerald-700 hover:text-emerald-900 text-xs font-semibold px-2 py-1"
+            className="text-emerald-700 hover:text-emerald-900 text-xs font-semibold px-2 py-1 shrink-0"
           >
-            Dismiss
+            ✕
           </button>
         </div>
       )}
@@ -2934,7 +3062,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       {prod.barcode}
                     </div>
                     <div
-                      className={`absolute bottom-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded shadow-xs backdrop-blur-xs ${
+                      className={`absolute bottom-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded shadow-xs backdrop-blur-xs max-w-[70%] truncate ${
                         !distInfo.allowed
                           ? 'bg-rose-600/90 text-white'
                           : distInfo.isSmall2KmVendor
@@ -2948,6 +3076,49 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         ? `📍 ${distInfo.distanceKM} KM · 2 KM ताज़ा ज़ोन`
                         : `📍 ${distInfo.distanceKM} KM · 15 KM दायरा`}
                     </div>
+
+                    {/* Noon-Style 1-Tap Quick Add (+) / Stepper Overlay on Image Corner */}
+                    {!isOutOfStock && distInfo.allowed && (
+                      <div className="absolute bottom-2 right-2 z-10">
+                        {qtyInCart === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAddToCart(prod.productId)}
+                            aria-label="Add to cart"
+                            className="w-9 h-9 rounded-full bg-white hover:bg-emerald-600 hover:text-white text-slate-900 border border-slate-200 shadow-md flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                          >
+                            <Plus className="w-5 h-5 stroke-[2.5]" />
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-1 bg-white border border-emerald-500 rounded-full px-1.5 py-1 shadow-md">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQty(prod.productId, -1)}
+                              aria-label="Decrease quantity"
+                              className="w-6 h-6 rounded-full flex items-center justify-center text-slate-800 hover:bg-slate-100 cursor-pointer"
+                            >
+                              {qtyInCart === 1 ? (
+                                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                              ) : (
+                                <Minus className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <span className="font-mono text-xs font-black text-slate-950 min-w-[16px] text-center">
+                              {qtyInCart}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQty(prod.productId, 1)}
+                              disabled={qtyInCart >= totalStock}
+                              aria-label="Increase quantity"
+                              className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Product Content */}
@@ -3052,20 +3223,28 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                           <span>{isHindi ? 'जोड़ें' : 'Add'}</span>
                         </button>
                       ) : (
-                        <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-lg p-1">
+                        <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl p-1 shadow-2xs">
                           <button
+                            type="button"
                             onClick={() => handleUpdateQty(prod.productId, -1)}
-                            className="w-6 h-6 flex items-center justify-center text-emerald-800 hover:bg-emerald-100 rounded"
+                            className="w-7 h-7 flex items-center justify-center text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                            aria-label={qtyInCart === 1 ? 'Remove item' : 'Decrease quantity'}
                           >
-                            <Minus className="w-3.5 h-3.5" />
+                            {qtyInCart === 1 ? (
+                              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            ) : (
+                              <Minus className="w-3.5 h-3.5" />
+                            )}
                           </button>
-                          <span className="font-mono text-xs font-bold text-emerald-950 px-1">
+                          <span className="font-mono text-xs font-black text-slate-950 px-1">
                             {qtyInCart}
                           </span>
                           <button
+                            type="button"
                             onClick={() => handleUpdateQty(prod.productId, 1)}
-                            disabled={qtyInCart >= prod.stockQuantity}
-                            className="w-6 h-6 flex items-center justify-center text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 rounded"
+                            disabled={qtyInCart >= totalStock}
+                            className="w-7 h-7 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 rounded-lg cursor-pointer"
+                            aria-label="Increase quantity"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
@@ -3080,77 +3259,123 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         )}
       </section>
 
-      {/* Sticky Bottom Cart Bar (Appears when cart has items) */}
-      {cartItemCount > 0 && !isCheckoutOpen && (
-        <div className="fixed bottom-4 left-4 right-4 max-w-2xl mx-auto z-30 animate-in slide-in-from-bottom duration-200">
-          <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-2xl flex items-center justify-between border border-slate-800">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500 text-slate-950 font-bold flex items-center justify-center font-mono">
+      {/* Noon-Style Floating White Checkout Pill (Zero Mobile Cutoff) */}
+      {cartItemCount > 0 && !isCheckoutOpen && !isDrawerOpen && !isLocationFlowOpen && (
+        <div className="fixed bottom-16 md:bottom-4 left-3 right-3 max-w-md mx-auto z-30 animate-in slide-in-from-bottom duration-200">
+          <div className="bg-white/98 backdrop-blur-md rounded-full p-1.5 pl-4 shadow-[0_10px_30px_rgba(15,23,42,0.18)] border border-slate-200 flex items-center justify-between gap-2 w-full max-w-full">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span className="w-9 h-9 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-black font-mono text-xs flex items-center justify-center shrink-0">
                 {cartItemCount}
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">
-                  {deliveryCharge > 0
-                    ? (isHindi
-                        ? `कुल (₹${deliveryCharge} डिलीवरी सहित):`
-                        : `Total with ₹${deliveryCharge} delivery:`)
-                    : (isHindi
-                        ? 'कुल देय राशि (🚚 डिलीवरी फ्री):'
-                        : 'Total Amount (🚚 Free Delivery):')}
-                </div>
-                <div className="text-base font-bold font-mono text-emerald-400">
+              </span>
+              <div className="min-w-0">
+                <div className="text-base font-black font-mono text-slate-950 leading-tight truncate">
                   ₹{grandTotal.toFixed(2)}
                 </div>
+                <div className="text-[11px] font-bold text-emerald-700 truncate">
+                  {deliveryCharge === 0
+                    ? isHindi
+                      ? 'कार्ट देखें · फ्री डिलीवरी'
+                      : 'View Cart · Free Delivery'
+                    : isHindi
+                    ? `कार्ट देखें · +₹${deliveryCharge} डिलीवरी`
+                    : `View Cart · +₹${deliveryCharge} fee`}
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setDrawerOpen(true)}
-                className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors border border-slate-700 whitespace-nowrap"
-              >
-                <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{isHindi ? 'कार्ट देखें' : 'View Cart'}</span>
-              </button>
-              <button
-                onClick={() => setIsCheckoutOpen(true)}
-                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl flex items-center gap-2 transition-colors shadow-sm whitespace-nowrap"
-              >
-                <span>{isHindi ? 'चेकआउट करें' : 'Checkout'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleStartNoonCheckout}
+              className="px-5 sm:px-6 min-h-[44px] py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-black text-sm rounded-full flex items-center gap-1.5 transition-all shadow-md shrink-0 whitespace-nowrap cursor-pointer"
+            >
+              <span>{isHindi ? 'Checkout' : 'Checkout'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
 
-      {/* Dedicated Cart Drawer */}
+      {/* Noon-Style Dedicated Cart View */}
       <CartDrawer
         isOpen={isDrawerOpen}
         onClose={() => setDrawerOpen(false)}
         cartItems={cartItemsList}
         deliveryCharge={deliveryCharge}
         branchName={selectedBranchId}
+        deliveryAddressLabel={customerProfile.addressLabel || (isHindi ? 'घर' : 'Home')}
+        deliveryAddressSummary={customerAddress || activeDeliveryLabel}
+        isFarFromLocation={isOutOfCircle}
+        onChangeLocation={() => {
+          setDrawerOpen(false);
+          openNoonLocationPicker('map', false);
+        }}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={(prodId) => handleUpdateQty(prodId, -9999)}
         onClearCart={() => setCart({})}
-        onProceedToCheckout={() => {
-          setDrawerOpen(false);
-          setIsCheckoutOpen(true);
-        }}
+        onProceedToCheckout={handleStartNoonCheckout}
       />
 
-      {/* Checkout Modal / Slide Drawer */}
+      {/* Zero-Cutoff Mobile-First Checkout Sheet */}
       {isCheckoutOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden my-6">
-            <div className="bg-slate-900 text-white p-6">
-              <h3 className="text-xl font-bold tracking-tight">Checkout Order</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Fulfillment by Dashly Super Mall · Branch: {selectedBranchId}
-              </p>
+        <div className="fixed inset-0 z-50 w-full max-w-full flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4 overflow-hidden animate-in fade-in duration-150">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 py-4 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-lg font-black tracking-tight truncate">
+                  {isHindi ? 'ऑर्डर कन्फर्म करें (Checkout)' : 'Confirm Order'}
+                </h3>
+                <p className="text-[11px] text-slate-300 truncate">
+                  Dashly Super Mall · {activeBranchObj.name.split(' ')[0]} · ⚡ 30-50 Min
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCheckoutOpen(false)}
+                aria-label="Close checkout"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 text-xs">
+              {/* Pinned Delivery Address Summary Card with 1-Tap Google Maps Edit */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 mt-0.5">
+                    <MapPin className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-black text-slate-900 text-xs flex items-center gap-1.5 flex-wrap">
+                      <span>{customerProfile.addressLabel || (isHindi ? 'घर' : 'Home')}</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
+                        {savedHomeLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-slate-700 mt-0.5 break-words leading-snug">
+                      {customerAddress || activeDeliveryLabel}
+                    </p>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5 font-mono truncate">
+                      {customerName} · {customerPhone}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCheckoutOpen(false);
+                    openNoonLocationPicker('map', true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-[11px] shrink-0 cursor-pointer"
+                >
+                  {isHindi ? '📍 बदलें' : 'Edit'}
+                </button>
+              </div>
+
               {/* Order items summary */}
               <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 bg-slate-50 rounded-xl p-3 border border-slate-200/60">
                 {cartItemsList.map((item) => {
@@ -3475,7 +3700,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={!isOnlineGatewayLive}
@@ -3559,33 +3784,33 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               </div>
 
               {/* Quality & Secure Delivery Note */}
-              <div className="text-[11px] text-slate-400 text-center pt-2">
+              <div className="text-[11px] text-slate-400 text-center pb-2">
                 100% सुरक्षित भुगतान एवं 30-50 मिनट एक्सप्रेस डिलीवरी · {activeBranchObj.name.split(' ')[0]} हब
               </div>
+            </div>
 
-              {/* Action Buttons */}
-              <div className="flex items-center gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setIsCheckoutOpen(false)}
-                  className="w-1/3 py-2.5 border border-slate-300 text-slate-700 font-semibold rounded-xl hover:bg-slate-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={codPayableAfterWallet > 0 && !codEligibility.codAllowed}
-                  onClick={handlePlaceOrder}
-                  className="w-2/3 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-colors shadow-sm text-xs flex items-center justify-center gap-2"
-                >
-                  <Lock className="w-4 h-4" />
-                  <span>
-                    {codPayableAfterWallet === 0
-                      ? 'Confirm Order (₹0 · वॉलेट से)'
-                      : `Confirm COD Order (₹${codPayableAfterWallet.toFixed(2)})`}
-                  </span>
-                </button>
-              </div>
+            {/* Sticky Bottom Confirm Bar (Zero Mobile Cutoff) */}
+            <div className="px-4 py-3 bg-white border-t border-slate-200 flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsCheckoutOpen(false)}
+                className="px-4 min-h-[46px] py-2.5 border border-slate-300 text-slate-700 font-bold text-xs rounded-xl hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
+              >
+                {isHindi ? 'बंद करें' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={codPayableAfterWallet > 0 && !codEligibility.codAllowed}
+                onClick={handlePlaceOrder}
+                className="flex-1 min-w-0 min-h-[46px] py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black rounded-xl transition-colors shadow-sm text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Lock className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {codPayableAfterWallet === 0
+                    ? 'Confirm Order (₹0 · वॉलेट से)'
+                    : `Confirm COD Order (₹${codPayableAfterWallet.toFixed(2)})`}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -4713,6 +4938,87 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           </div>
         );
       })()}
+
+      {/* Noon-Style 2-Step Google Maps Location Pin & Address Details Flow */}
+      <NoonLocationAddressFlow
+        isOpen={isLocationFlowOpen}
+        initialStep={locationFlowStep}
+        selectedBranchId={selectedBranchId}
+        customerProfile={customerProfile}
+        isHindi={isHindi}
+        onClose={() => {
+          setIsLocationFlowOpen(false);
+          setPendingCheckoutAfterLocation(false);
+        }}
+        onSaveAddress={handleSaveNoonAddress}
+        onOpenPrivacyPolicy={onOpenPrivacyPolicy}
+      />
+
+      {/* Noon-Style Mobile Bottom Navigation Bar (Compact 56px, Mobile Only) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 h-14 px-1 grid grid-cols-4 items-center shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedCategory('All');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 text-slate-700 hover:text-emerald-700 py-1 cursor-pointer"
+        >
+          <Home className="w-5 h-5" />
+          <span className="text-[10px] font-bold leading-none">
+            {isHindi ? 'होम' : 'Home'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 text-slate-700 hover:text-emerald-700 py-1 cursor-pointer"
+        >
+          <LayoutGrid className="w-5 h-5" />
+          <span className="text-[10px] font-bold leading-none">
+            {isHindi ? 'कैटलॉग' : 'Categories'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            document
+              .getElementById('customer-orders-section')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 text-slate-700 hover:text-emerald-700 py-1 relative cursor-pointer"
+        >
+          <Package className="w-5 h-5" />
+          <span className="text-[10px] font-bold leading-none">
+            {isHindi ? 'ऑर्डर्स' : 'Orders'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 text-emerald-700 py-1 relative cursor-pointer"
+        >
+          <div className="relative">
+            <ShoppingCart className="w-5 h-5" />
+            {cartItemCount > 0 && (
+              <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-900 text-white font-mono text-[10px] font-black flex items-center justify-center">
+                {cartItemCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10px] font-black leading-none">
+            {isHindi ? 'कार्ट' : 'Cart'}
+          </span>
+        </button>
+      </nav>
     </div>
   );
 };

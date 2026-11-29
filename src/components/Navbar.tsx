@@ -50,28 +50,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   const showStaffControls = portalScope === 'all' || portalScope === 'staff';
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs">
+    <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip bg-white border-b border-slate-200 shadow-xs">
       {/* Top 3-Zone Bar */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 h-16">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 h-14 sm:h-16 min-w-0">
         {/* Zone 1: Brand Logo & Stylish Dual-Tone Gold/Emerald Wordmark */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink">
           <img
             src={BRAND_LOGO_IMAGE}
             alt="Dashly Super Mall Logo"
             referrerPolicy="no-referrer"
-            className="w-11 h-11 rounded-xl object-contain p-0.5 bg-white border border-amber-400/80 shadow-sm shrink-0"
+            className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl object-contain p-0.5 bg-white border border-amber-400/80 shadow-sm shrink-0"
           />
-          <div className="flex flex-col gap-1">
-            <div className="flex items-baseline gap-1.5 leading-none">
-              <span className="text-lg sm:text-xl font-black tracking-tight bg-gradient-to-r from-emerald-900 via-emerald-700 to-emerald-600 bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(6,95,70,0.12)] whitespace-nowrap">
+          <div className="flex flex-col gap-0.5 sm:gap-1 min-w-0">
+            <div className="flex items-baseline gap-1 sm:gap-1.5 leading-none min-w-0">
+              <span className="text-base sm:text-xl font-black tracking-tight bg-gradient-to-r from-emerald-900 via-emerald-700 to-emerald-600 bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(6,95,70,0.12)] whitespace-nowrap">
                 Dashly
               </span>
-              <span className="text-lg sm:text-xl font-black tracking-tight bg-gradient-to-r from-amber-600 via-yellow-500 to-amber-600 bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(180,83,9,0.2)] whitespace-nowrap">
+              <span className="text-base sm:text-xl font-black tracking-tight bg-gradient-to-r from-amber-600 via-yellow-500 to-amber-600 bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(180,83,9,0.2)] truncate">
                 Super Mall
               </span>
             </div>
-            <span className="inline-flex items-center gap-1 self-start px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wide bg-gradient-to-r from-amber-200/90 via-yellow-100 to-emerald-100 text-emerald-950 border border-amber-400/75 shadow-2xs whitespace-nowrap leading-none">
+            <span className="hidden sm:inline-flex items-center gap-1 self-start px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wide bg-gradient-to-r from-amber-200/90 via-yellow-100 to-emerald-100 text-emerald-950 border border-amber-400/75 shadow-2xs whitespace-nowrap leading-none">
               ⚡ {language === 'hi' ? '50 Minute Delivery · डोर टू डोर' : '50 Minute Delivery · Door to Door'}
+            </span>
+            <span className="sm:hidden inline-flex items-center gap-0.5 self-start text-[9px] font-extrabold text-emerald-800 whitespace-nowrap leading-none">
+              ⚡ 50 Min Express
             </span>
           </div>
         </div>
@@ -158,7 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
 
         {/* Zone 3: Branch Selector & Primary Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Strict Rule: ONLY Master Admin can switch branch hubs! All other portals (vendor, rider, manager, supervisor, warehouse) are locked to their authorized branch */}
           {currentMode === 'master_admin' ? (
             <div className="flex items-center gap-1.5 bg-red-950 border border-red-800 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 shadow-sm">
@@ -183,7 +186,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </select>
             </div>
           ) : currentMode === 'customer' ? (
-            <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200/90 rounded-xl px-3 py-1.5 text-xs text-emerald-950 shadow-2xs">
+            <div className="hidden sm:flex items-center gap-1.5 bg-emerald-50 border border-emerald-200/90 rounded-xl px-3 py-1.5 text-xs text-emerald-950 shadow-2xs">
               <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <div className="flex items-center gap-1">
                 <span className="font-black text-slate-900">
@@ -277,11 +280,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Cart Drawer Trigger (Always accessible for customer) */}
+          {/* Cart Drawer Trigger (Hidden on mobile customer screens where Noon bottom bar shows Cart) */}
           {currentMode === 'customer' && onOpenCart && (
             <button
               onClick={onOpenCart}
-              className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
+              className="hidden md:flex px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors items-center gap-1.5 shadow-2xs whitespace-nowrap"
               title="View Shopping Cart"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
