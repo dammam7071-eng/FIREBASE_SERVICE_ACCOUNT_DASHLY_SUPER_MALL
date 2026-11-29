@@ -75,9 +75,9 @@ export const VendorPortal: React.FC<VendorPortalProps> = ({
   const [taxFromDate, setTaxFromDate] = useState<string>('');
   const [taxToDate, setTaxToDate] = useState<string>('');
 
-  // New vs Existing Vendor Modal States
+  // Vendor Login Modal States (New vendor creation is strictly Master Admin only)
   const [isVendorAuthOpen, setIsVendorAuthOpen] = useState(false);
-  const [vendorAuthTab, setVendorAuthTab] = useState<'new' | 'existing'>('new');
+  const [vendorAuthTab, setVendorAuthTab] = useState<'new' | 'existing'>('existing');
 
   // Modals & Forms
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
@@ -112,32 +112,29 @@ export const VendorPortal: React.FC<VendorPortalProps> = ({
             </h1>
             <p className="text-sm text-slate-600 max-w-lg mx-auto">
               {isHindi
-                ? 'अभी कोई वेंडर दुकान पंजीकृत नहीं है (फ्रेश 0-0 शुरुआत)। अपनी पहली दुकान जोड़ें और बांसवाड़ा, सागवाड़ा या डूंगरपुर में लाइव बिक्री शुरू करें।'
-                : 'No vendor store is registered yet (fresh 0-0 launch). Register your first store to start selling live across Banswara, Sagwara, or Dungarpur.'}
+                ? 'अभी कोई वेंडर दुकान पंजीकृत नहीं है। नया वेंडर या राइडर खाता स्वयं नहीं बनाया जा सकता — केवल Master Admin (डैशली सुपर मॉल ऑफिस) ही नई दुकान जोड़ सकते हैं।'
+                : 'No vendor store is registered yet. Self-registration is locked — only Master Admin (Dashly Super Mall HQ) can create new vendor or rider accounts.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                setVendorAuthTab('new');
-                setIsVendorAuthOpen(true);
-              }}
-              className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{isHindi ? 'नई दुकान रजिस्टर करें' : 'Register New Store'}</span>
-            </button>
+            <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-bold text-xs inline-flex items-center gap-2">
+              <Shield className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                {isHindi
+                  ? '🔒 Master Admin कंट्रोल सक्रिय: नया वेंडर केवल Master Admin पोर्टल से ही जुड़ सकता है'
+                  : '🔒 Master Admin Control Active: Only Master Admin can add new vendors'}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => {
                 setVendorAuthTab('existing');
                 setIsVendorAuthOpen(true);
               }}
-              className="px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm inline-flex items-center gap-2"
+              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
             >
-              <Store className="w-4 h-4" />
-              <span>{isHindi ? 'वेंडर लॉगिन' : 'Vendor Login'}</span>
+              <KeyRound className="w-4 h-4 text-amber-400" />
+              <span>{isHindi ? 'पंजीकृत वेंडर लॉगिन' : 'Registered Vendor Login'}</span>
             </button>
           </div>
         </div>
@@ -145,7 +142,8 @@ export const VendorPortal: React.FC<VendorPortalProps> = ({
           isOpen={isVendorAuthOpen}
           onClose={() => setIsVendorAuthOpen(false)}
           allVendors={allVendors}
-          defaultTab={vendorAuthTab}
+          defaultTab="existing"
+          allowCreate={false}
           onSelectVendor={(vId) => {
             setSelectedVendorId(vId);
             setStatusMessage('दुकान सफलतापूर्वक सक्रिय हुई!');
@@ -539,24 +537,11 @@ export const VendorPortal: React.FC<VendorPortalProps> = ({
             <button
               type="button"
               onClick={() => {
-                setVendorAuthTab('new');
-                setIsVendorAuthOpen(true);
-              }}
-              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors shadow-sm whitespace-nowrap"
-              title="आधार व पैन से नई दुकान ऑनबोर्ड करें (ऑटो-जीएसटी)"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>+ नया वेंडर (आधार / GST ऑटो)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
                 setVendorAuthTab('existing');
                 setIsVendorAuthOpen(true);
               }}
               className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs rounded-xl flex items-center gap-1.5 transition-colors shadow-sm whitespace-nowrap"
-              title="पुराना वेंडर लॉगिन"
+              title="पंजीकृत वेंडर लॉगिन"
             >
               <KeyRound className="w-3.5 h-3.5 text-amber-400" />
               <span>वेंडर लॉगिन</span>
@@ -2105,12 +2090,13 @@ export const VendorPortal: React.FC<VendorPortalProps> = ({
         </div>
       )}
 
-      {/* New vs Existing Vendor Smart Auth & Onboarding Modal */}
+      {/* Registered Vendor Login Modal (Creation strictly restricted to Master Admin) */}
       <VendorAuthOnboardingModal
         isOpen={isVendorAuthOpen}
         onClose={() => setIsVendorAuthOpen(false)}
         allVendors={allVendors}
         defaultTab={vendorAuthTab}
+        allowCreate={false}
         onSelectVendor={(vId) => {
           setSelectedVendorId(vId);
           setStatusMessage('दुकान सफलतापूर्वक सक्रिय हुई!');

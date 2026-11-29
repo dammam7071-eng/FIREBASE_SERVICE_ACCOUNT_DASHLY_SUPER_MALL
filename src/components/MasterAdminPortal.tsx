@@ -51,6 +51,7 @@ import {
   Copy,
   Check,
   Camera,
+  Store,
 } from 'lucide-react';
 import { User, Product, Order, StaffUser, StaffRole, STAFF_ROLE_OPTIONS, CyberThreatLog, isOrderReturnedOrCancelled } from '../types';
 import { MallStore, BRANCHES } from '../services/store';
@@ -61,6 +62,7 @@ import {
   getBranchQty,
 } from './DashlyWarehouseStockRegister';
 import { WarehouseAttendanceKiosk } from './WarehouseAttendanceKiosk';
+import { VendorAuthOnboardingModal } from './VendorAuthOnboardingModal';
 import { useLanguage } from '../services/languageContext';
 
 interface MasterAdminPortalProps {
@@ -175,6 +177,7 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
   }, []);
 
   const [confirmZeroReset, setConfirmZeroReset] = useState(false);
+  const [isAddVendorModalOpen, setIsAddVendorModalOpen] = useState(false);
   const [zeroResetStatus, setZeroResetStatus] = useState<{
     type: 'running' | 'success' | 'error';
     message: string;
@@ -1417,6 +1420,19 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
         </button>
 
         <button
+          type="button"
+          onClick={() => setIsAddVendorModalOpen(true)}
+          className="px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 bg-blue-50 text-blue-900 border border-blue-200 hover:bg-blue-100 cursor-pointer"
+        >
+          <Store className="w-3.5 h-3.5" />
+          <span>
+            {isHindi
+              ? 'नया वेंडर जोड़ें (Admin Only)'
+              : '+ Add Vendor (Admin Only)'}
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('addStaff')}
           className={`px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 ml-auto ${
             activeTab === 'addStaff'
@@ -1427,8 +1443,8 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           <UserPlus className="w-3.5 h-3.5" />
           <span>
             {isHindi
-              ? 'नया स्टाफ जोड़ें (+ Add Staff)'
-              : '+ Add Staff Member'}
+              ? 'नया स्टाफ / पैकिंग बॉय जोड़ें (+ Add Staff)'
+              : '+ Add Staff / Packing Boy'}
           </span>
         </button>
       </div>
@@ -4319,6 +4335,19 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           </div>
         </div>
       )}
+      {/* Master Admin Exclusive Vendor Onboarding Modal */}
+      <VendorAuthOnboardingModal
+        isOpen={isAddVendorModalOpen}
+        onClose={() => setIsAddVendorModalOpen(false)}
+        allVendors={users.filter((u) => u.role === 'LargeVendorWeb' || u.role === 'SmallVendorApp')}
+        defaultTab="new"
+        allowCreate={true}
+        onSelectVendor={() => {
+          setIsAddVendorModalOpen(false);
+          setFeedbackMsg('✅ नया वेंडर / दुकान Master Admin द्वारा सफलतापूर्वक पंजीकृत हो गई!');
+          setTimeout(() => setFeedbackMsg(null), 6000);
+        }}
+      />
     </div>
   );
 };

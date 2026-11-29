@@ -26,6 +26,7 @@ interface VendorAuthOnboardingModalProps {
   allVendors: User[];
   onSelectVendor: (vendorId: string) => void;
   defaultTab?: 'new' | 'existing';
+  allowCreate?: boolean;
 }
 
 export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps> = ({
@@ -33,9 +34,13 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
   onClose,
   allVendors,
   onSelectVendor,
-  defaultTab = 'new',
+  defaultTab = 'existing',
+  allowCreate = false,
 }) => {
-  const [activeTab, setActiveTab] = useState<'new' | 'existing'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<'new' | 'existing'>(
+    allowCreate ? defaultTab : 'existing'
+  );
+  const effectiveTab: 'new' | 'existing' = allowCreate ? activeTab : 'existing';
 
   // Existing Vendor Login States
   const [existingMobile, setExistingMobile] = useState('');
@@ -283,37 +288,46 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
           </p>
         </div>
 
-        {/* 2 Primary Mode Buttons: NEW vs EXISTING */}
-        <div className="flex border-b border-slate-200 bg-slate-50 p-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('new')}
-            className={`flex-1 py-3 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-              activeTab === 'new'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-amber-300" />
-            <span>🟢 नया वेंडर ऑनबोर्डिंग (New Shop)</span>
-          </button>
+        {/* Mode Switcher: New Vendor Onboarding ONLY for Master Admin */}
+        {allowCreate ? (
+          <div className="flex border-b border-slate-200 bg-slate-50 p-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('new')}
+              className={`flex-1 py-3 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
+                effectiveTab === 'new'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>🟢 नया वेंडर जोड़ें (Master Admin)</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('existing')}
-            className={`flex-1 py-3 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-              activeTab === 'existing'
-                ? 'bg-slate-900 text-white shadow-md'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Building className="w-4 h-4 text-blue-300" />
-            <span>🔵 पुराना वेंडर लॉगिन (Existing Shop)</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('existing')}
+              className={`flex-1 py-3 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
+                effectiveTab === 'existing'
+                  ? 'bg-slate-900 text-white shadow-md'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Building className="w-4 h-4 text-blue-300" />
+              <span>🔵 पंजीकृत वेंडर सूची ({allVendors.length})</span>
+            </button>
+          </div>
+        ) : (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-3 flex items-center gap-2 text-xs font-bold text-amber-950">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              🔒 नया वेंडर या राइडर खाता स्वयं नहीं बनाया जा सकता — केवल Master Admin (डैशली ऑफिस) ही नई ID बना सकते हैं।
+            </span>
+          </div>
+        )}
 
-        {/* TAB 1: NEW VENDOR SMART AADHAAR / GST ONBOARDING */}
-        {activeTab === 'new' && (
+        {/* TAB 1: NEW VENDOR SMART AADHAAR / GST ONBOARDING (MASTER ADMIN ONLY) */}
+        {allowCreate && effectiveTab === 'new' && (
           <form onSubmit={handleRegisterSubmit} className="p-6 space-y-5 text-xs">
             {submitError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 font-bold flex items-center gap-2">
@@ -861,7 +875,7 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
         )}
 
         {/* TAB 2: EXISTING VENDOR LOGIN */}
-        {activeTab === 'existing' && (
+        {effectiveTab === 'existing' && (
           <form onSubmit={handleExistingLogin} className="p-6 space-y-4 text-xs">
             {loginError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 font-bold flex items-center gap-2">
