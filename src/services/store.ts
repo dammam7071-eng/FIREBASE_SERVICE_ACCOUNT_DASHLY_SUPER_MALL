@@ -2407,8 +2407,18 @@ FirebaseSyncService.init({
     );
     saveAndNotify();
   },
-  onCloudOrders(cloudOrderPatches) {
-    if (!cloudOrderPatches || cloudOrderPatches.length === 0) return;
+  onCloudOrders(cloudOrderPatches, isAuthoritativeEmpty) {
+    if (!cloudOrderPatches || cloudOrderPatches.length === 0) {
+      if (isAuthoritativeEmpty) {
+        state.orders = [];
+        state.selfReturnRequests = [];
+        state.registeredCustomers = (state.registeredCustomers || []).filter(
+          (c) => c.source !== 'cloud'
+        );
+        saveAndNotify();
+      }
+      return;
+    }
     const existingMap = new Map<string, Order>(state.orders.map((o) => [o.orderId, o]));
     cloudOrderPatches.forEach((cp) => {
       const prev = existingMap.get(cp.orderId);
@@ -5247,7 +5257,7 @@ export const MallStore = {
     const product = state.products.find((p) => p.productId === productId);
     if (!product) return { success: false, error: 'उत्पाद नहीं मिला' };
     if (!product.branchStock) {
-      product.branchStock = { Banswara: 10, Sagwara: 10, Dungarpur: 10 };
+      product.branchStock = { Banswara: 0, Sagwara: 0, Dungarpur: 0 };
     }
     const current = product.branchStock[branchId] || 0;
     const updated = Math.max(0, current + delta);
@@ -6604,7 +6614,7 @@ export const MallStore = {
     if (product) {
       product.stockQuantity += 1;
       if (!product.branchStock) {
-        product.branchStock = { Banswara: 10, Sagwara: 10, Dungarpur: 10 };
+        product.branchStock = { Banswara: 0, Sagwara: 0, Dungarpur: 0 };
       }
       product.branchStock[branchId] = (product.branchStock[branchId] || 0) + 1;
       newStock = product.stockQuantity;
@@ -6842,7 +6852,7 @@ export const MallStore = {
     if (product) {
       product.stockQuantity += req.quantity || 1;
       if (!product.branchStock) {
-        product.branchStock = { Banswara: 10, Sagwara: 10, Dungarpur: 10 };
+        product.branchStock = { Banswara: 0, Sagwara: 0, Dungarpur: 0 };
       }
       product.branchStock[req.branchId] = (product.branchStock[req.branchId] || 0) + (req.quantity || 1);
       newStock = product.stockQuantity;
@@ -7559,9 +7569,10 @@ export const MallStore = {
       if (product) {
         product.stockQuantity += it.quantity;
         if (!product.branchStock) {
-          product.branchStock = { Banswara: 10, Sagwara: 10, Dungarpur: 10 };
+          product.branchStock = { Banswara: 0, Sagwara: 0, Dungarpur: 0 };
         }
         product.branchStock[procData.branchId] = (product.branchStock[procData.branchId] || 0) + it.quantity;
+        void FirebaseSyncService.syncProductUpsertToCloud(product).catch(console.error);
       }
     });
 

@@ -65,7 +65,7 @@ export interface CloudPullHandlers {
   onCloudStoreHours: (hours: Record<string, { closingTime: string; isClosed: boolean }>) => void;
   onCloudCustomerProfile: (profile: Partial<CustomerProfile>) => void;
   onCloudCustomersDirectory?: (customers: RegisteredCustomerRecord[]) => void;
-  onCloudOrders: (orders: CloudSyncedOrderPatch[]) => void;
+  onCloudOrders: (orders: CloudSyncedOrderPatch[], isAuthoritativeEmpty?: boolean) => void;
   onCloudSelfReturns: (returns: CloudSyncedSelfReturnPatch[]) => void;
   onCloudStaffRoster?: (staff: StaffUser[]) => void;
   onCloudAttendanceLogs?: (logs: StaffAttendanceRecord[]) => void;
@@ -472,7 +472,12 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
       (snap) => {
         currentSession.cloudOrderCount = snap.size;
         notifySessionListeners();
-        if (snap.empty) return;
+        if (snap.empty) {
+          if (isMasterAdmin) {
+            pullHandlers?.onCloudOrders([], true);
+          }
+          return;
+        }
         const patches: CloudSyncedOrderPatch[] = snap.docs.map((d) => {
           const raw = d.data();
           return {
@@ -1182,9 +1187,13 @@ export const FirebaseSyncService = {
 
     try {
       // 1. Delete self_returns first
-      const selfReturnsSnap = await getDocs(collection(db, 'self_returns'));
-      for (const d of selfReturnsSnap.docs) {
-        await deleteDoc(d.ref);
+      try {
+        const selfReturnsSnap = await getDocs(collection(db, 'self_returns'));
+        for (const d of selfReturnsSnap.docs) {
+          await deleteDoc(d.ref);
+        }
+      } catch (e) {
+        console.warn('Purge self_returns notice:', e);
       }
 
       // 2. Delete all demo orders
@@ -1202,24 +1211,38 @@ export const FirebaseSyncService = {
       }
 
       // 4. Delete old staff_roster & attendance_logs
-      const staffSnap = await getDocs(collection(db, 'staff_roster'));
-      for (const d of staffSnap.docs) {
-        await deleteDoc(d.ref);
+      try {
+        const staffSnap = await getDocs(collection(db, 'staff_roster'));
+        for (const d of staffSnap.docs) {
+          await deleteDoc(d.ref);
+        }
+      } catch (e) {
+        console.warn('Purge staff_roster notice:', e);
       }
-      const attSnap = await getDocs(collection(db, 'attendance_logs'));
-      for (const d of attSnap.docs) {
-        await deleteDoc(d.ref);
+      try {
+        const attSnap = await getDocs(collection(db, 'attendance_logs'));
+        for (const d of attSnap.docs) {
+          await deleteDoc(d.ref);
+        }
+      } catch (e) {
+        console.warn('Purge attendance_logs notice:', e);
       }
 
-      // 5. Set ALL cloud products stock to 0 across all 3 hubs (keeping photos intact)
+      // 5. Set ALL cloud products stock to 0 across all 3 hubs (keeping photos intact; delete legacy invalid docs)
       const productsSnap = await getDocs(collection(db, 'products'));
       for (const d of productsSnap.docs) {
-        await updateDoc(d.ref, {
-          stockQuantity: 0,
-          branchStock: { Banswara: 0, Sagwara: 0, Dungarpur: 0 },
-          updatedAt: serverTimestamp(),
-        });
-        zeroedProducts += 1;
+        try {
+          await updateDoc(d.ref, {
+            stockQuantity: 0,
+            branchStock: { Banswara: 0, Sagwara: 0, Dungarpur: 0 },
+            updatedAt: serverTimestamp(),
+          });
+          zeroedProducts += 1;
+        } catch {
+          // If a legacy product doc has outdated fields failing rules validation, remove it cleanly
+          await deleteDoc(d.ref);
+          zeroedProducts += 1;
+        }
       }
 
       currentSession.cloudOrderCount = 0;

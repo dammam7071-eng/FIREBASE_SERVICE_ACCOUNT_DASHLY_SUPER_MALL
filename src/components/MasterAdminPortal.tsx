@@ -175,6 +175,10 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
   }, []);
 
   const [confirmZeroReset, setConfirmZeroReset] = useState(false);
+  const [zeroResetStatus, setZeroResetStatus] = useState<{
+    type: 'running' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const handlePushCatalogToCloud = async () => {
     const res = await FirebaseSyncService.pushCatalogAndBranchesToCloud(
@@ -193,12 +197,17 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
 
   const handleFullCloudZeroReset = async () => {
     setConfirmZeroReset(false);
+    setZeroResetStatus({
+      type: 'running',
+      message: '⏳ क्लाउड डेटाबेस से सभी पुराने ऑर्डर हटाए जा रहे हैं और तीनों हब का स्टॉक 0 किया जा रहा है...',
+    });
     const res = await MallStore.purgeAllLocalAndCloudToZero();
     if (res.success) {
-      setFeedbackMsg(
-        `✅ पूरा ऐप व क्लाउड 0-0 फ्रेश हो गया! (${res.deletedOrders} पुराने क्लाउड ऑर्डर व ${res.deletedCustomers} डेमो ग्राहक हटाए गए, तथा ${res.zeroedProducts} प्रोडक्ट्स का स्टॉक तीनों हब में 0 कर दिया गया)`
-      );
+      const doneMsg = `✅ पूरा ऐप व क्लाउड 0-0 फ्रेश हो गया! (${res.deletedOrders} पुराने क्लाउड ऑर्डर व ${res.deletedCustomers} डेमो ग्राहक हटाए गए, तथा ${res.zeroedProducts} प्रोडक्ट्स का स्टॉक बांसवाड़ा/सागवाड़ा/डूंगरपुर में 0 कर दिया गया — अब हर नई खरीद व बिक्री अपने आप लाइव गिनेगी।)`;
+      setZeroResetStatus({ type: 'success', message: doneMsg });
+      setFeedbackMsg(doneMsg);
     } else if (res.error) {
+      setZeroResetStatus({ type: 'error', message: res.error });
       setFeedbackMsg(res.error);
     }
   };
@@ -1111,7 +1120,11 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                   type="button"
                   onClick={() => setConfirmZeroReset(true)}
                   disabled={cloudSession.isSyncing}
-                  className="px-3.5 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 border border-rose-400/50"
+                  className={`px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 border border-rose-300/70 shadow-sm ${
+                    cloudSession.cloudOrderCount > 0 || totalAllWarehousePieces > 0
+                      ? 'ring-2 ring-rose-300/80'
+                      : ''
+                  }`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>{isHindi ? 'पूरा क्लाउड + ऐप 0-0 करें' : 'Reset Cloud + App to 0-0'}</span>
@@ -1139,6 +1152,30 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Inline Cloud 0-0 Reset Status Banner */}
+      {zeroResetStatus && (
+        <div
+          className={`rounded-2xl p-3.5 text-xs font-bold flex items-center justify-between gap-3 border shadow-sm ${
+            zeroResetStatus.type === 'success'
+              ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+              : zeroResetStatus.type === 'error'
+              ? 'bg-rose-50 border-rose-400 text-rose-950'
+              : 'bg-amber-50 border-amber-400 text-amber-950'
+          }`}
+        >
+          <span>{zeroResetStatus.message}</span>
+          {zeroResetStatus.type !== 'running' && (
+            <button
+              type="button"
+              onClick={() => setZeroResetStatus(null)}
+              className="px-2 py-1 rounded-lg bg-black/10 hover:bg-black/15 text-[11px] font-black shrink-0 cursor-pointer"
+            >
+              बंद करें
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Global Performance Highlights */}
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
