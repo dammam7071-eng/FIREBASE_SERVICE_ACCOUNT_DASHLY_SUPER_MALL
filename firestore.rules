@@ -1,0 +1,514 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny everything unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Helpers & Primitives
+    // -----------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped Admin check without DB reads (safe for list queries)
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'dammam7071@gmail.com';
+    }
+
+    // Full Admin check (only for single-document get / create / update / delete)
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprints (Synchronized verbatim with firebase-blueprint.json)
+    // -----------------------------------------------------------------------
+    function isValidBranchId(branchId) {
+      return branchId is string && branchId in ['Banswara', 'Sagwara', 'Dungarpur'];
+    }
+
+    function isValidAdminAccount(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == adminUid
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.role == 'MasterAdmin'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranchConfig(data, branchId) {
+      return data.keys().hasAll(['branchId', 'name', 'manualDeliveryCharge', 'updatedAt'])
+        && data.keys().hasOnly([
+          'branchId', 'name', 'manualDeliveryCharge', 'billingFirmName', 'gstin',
+          'maxCodCashLimitPerRider', 'customerCareNumber', 'riderSupportNumber',
+          'vendorHelplineNumber', 'tradeLicenseNo', 'updatedAt'
+        ])
+        && isValidBranchId(data.branchId)
+        && data.branchId == branchId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.manualDeliveryCharge is number && data.manualDeliveryCharge >= 0 && data.manualDeliveryCharge <= 5000
+        && (!('billingFirmName' in data) || (data.billingFirmName is string && data.billingFirmName.size() <= 160))
+        && (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 32 && data.gstin.matches('^[A-Z0-9]*$')))
+        && (!('maxCodCashLimitPerRider' in data) || (data.maxCodCashLimitPerRider is number && data.maxCodCashLimitPerRider >= 0 && data.maxCodCashLimitPerRider <= 100000))
+        && (!('customerCareNumber' in data) || (data.customerCareNumber is string && data.customerCareNumber.size() <= 24 && data.customerCareNumber.matches('^[0-9+\\-\\s]*$')))
+        && (!('riderSupportNumber' in data) || (data.riderSupportNumber is string && data.riderSupportNumber.size() <= 24 && data.riderSupportNumber.matches('^[0-9+\\-\\s]*$')))
+        && (!('vendorHelplineNumber' in data) || (data.vendorHelplineNumber is string && data.vendorHelplineNumber.size() <= 24 && data.vendorHelplineNumber.matches('^[0-9+\\-\\s]*$')))
+        && (!('tradeLicenseNo' in data) || (data.tradeLicenseNo is string && data.tradeLicenseNo.size() <= 48))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreHoursConfig(data, vendorId) {
+      return data.keys().hasAll(['vendorId', 'branchId', 'shopName', 'closingTime', 'isClosed', 'updatedAt'])
+        && data.keys().hasOnly(['vendorId', 'branchId', 'shopName', 'closingTime', 'isClosed', 'updatedAt'])
+        && isValidId(data.vendorId)
+        && data.vendorId == vendorId
+        && isValidBranchId(data.branchId)
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 160
+        && data.closingTime is string && data.closingTime.size() >= 4 && data.closingTime.size() <= 16 && data.closingTime.matches('^[0-9:]{4,5}$')
+        && data.isClosed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+          'productId', 'vendorId', 'name', 'barcode', 'price',
+          'stockQuantity', 'categoryType', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'vendorId', 'name', 'barcode', 'photoUrl', 'price',
+          'stockQuantity', 'branchStock', 'categoryType', 'isActiveSeasonal',
+          'isBlockedByAdmin', 'isDashboardAdminProduct', 'customDeliveryFee',
+          'shelfRack', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.productId)
+        && data.productId == productId
+        && isValidId(data.vendorId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64 && data.barcode.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && data.price is number && data.price >= 0 && data.price <= 1000000
+        && data.stockQuantity is number && data.stockQuantity >= 0 && data.stockQuantity <= 1000000
+        && (!('branchStock' in data) || data.branchStock is map)
+        && data.categoryType is string && data.categoryType.size() >= 2 && data.categoryType.size() <= 48
+        && (!('isActiveSeasonal' in data) || data.isActiveSeasonal is bool)
+        && (!('isBlockedByAdmin' in data) || data.isBlockedByAdmin is bool)
+        && (!('isDashboardAdminProduct' in data) || data.isDashboardAdminProduct is bool)
+        && (!('customDeliveryFee' in data) || (data.customDeliveryFee is number && data.customDeliveryFee >= 0 && data.customDeliveryFee <= 5000))
+        && (!('shelfRack' in data) || (data.shelfRack is string && data.shelfRack.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'isRegistered', 'name', 'phone', 'address',
+          'selectedBranchId', 'termsAccepted', 'jurisdictionAccepted',
+          'returnWalletBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'isRegistered', 'name', 'phone', 'address',
+          'selectedBranchId', 'homeTown', 'termsAccepted', 'jurisdictionAccepted',
+          'returnWalletBalance', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.isRegistered is bool
+        && data.name is string && data.name.size() <= 120
+        && data.phone is string && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]*$')
+        && data.address is string && data.address.size() <= 300
+        && isValidBranchId(data.selectedBranchId)
+        && (!('homeTown' in data) || (data.homeTown is string && data.homeTown.size() <= 80))
+        && data.termsAccepted is bool
+        && data.jurisdictionAccepted is string && data.jurisdictionAccepted.size() <= 80
+        && data.returnWalletBalance is number && data.returnWalletBalance >= 0 && data.returnWalletBalance <= 500000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(status) {
+      return status is string && status in [
+        'Pending', 'QC_Passed', 'Scanned', 'Delivering', 'Delivered',
+        'QC_Rejected', 'Location_Out_Of_Range', 'Cancelled_NoResponse',
+        'Cancelled', 'Returned', 'Escrow_Released'
+      ];
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'orderId', 'ownerUid', 'branchId', 'vendorId', 'customerName',
+          'customerPhone', 'customerAddress', 'paymentMethod', 'status',
+          'itemTotal', 'deliveryCharge', 'totalAmount', 'deliveryOtp',
+          'parcelBarcode', 'items', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'ownerUid', 'branchId', 'vendorId', 'customerName',
+          'customerPhone', 'customerAddress', 'paymentMethod', 'status',
+          'itemTotal', 'deliveryCharge', 'totalAmount', 'returnWalletUsed',
+          'payableAfterWallet', 'platformCommission', 'tcsAmount', 'tdsAmount',
+          'vendorPayout', 'deliveryOtp', 'parcelBarcode', 'items',
+          'creditNoteNumber', 'creditNoteReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && data.orderId == orderId
+        && isValidId(data.ownerUid)
+        && isValidBranchId(data.branchId)
+        && isValidId(data.vendorId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 4 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]+$')
+        && data.customerAddress is string && data.customerAddress.size() >= 3 && data.customerAddress.size() <= 300
+        && data.paymentMethod is string && data.paymentMethod in ['UPI', 'CARD', 'COD']
+        && isValidOrderStatus(data.status)
+        && data.itemTotal is number && data.itemTotal >= 0 && data.itemTotal <= 1000000
+        && data.deliveryCharge is number && data.deliveryCharge >= 0 && data.deliveryCharge <= 5000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1005000
+        && (!('returnWalletUsed' in data) || (data.returnWalletUsed is number && data.returnWalletUsed >= 0 && data.returnWalletUsed <= 500000))
+        && (!('payableAfterWallet' in data) || (data.payableAfterWallet is number && data.payableAfterWallet >= 0 && data.payableAfterWallet <= 1005000))
+        && (!('platformCommission' in data) || (data.platformCommission is number && data.platformCommission >= 0))
+        && (!('tcsAmount' in data) || (data.tcsAmount is number && data.tcsAmount >= 0))
+        && (!('tdsAmount' in data) || (data.tdsAmount is number && data.tdsAmount >= 0))
+        && (!('vendorPayout' in data) || (data.vendorPayout is number && data.vendorPayout >= 0))
+        && data.deliveryOtp is string && data.deliveryOtp.size() >= 4 && data.deliveryOtp.size() <= 12 && data.deliveryOtp.matches('^[0-9]+$')
+        && data.parcelBarcode is string && data.parcelBarcode.size() >= 3 && data.parcelBarcode.size() <= 64 && data.parcelBarcode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && (!('creditNoteNumber' in data) || (data.creditNoteNumber is string && data.creditNoteNumber.size() <= 64))
+        && (!('creditNoteReason' in data) || (data.creditNoteReason is string && data.creditNoteReason.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSelfReturn(data, returnId) {
+      return data.keys().hasAll([
+          'returnId', 'ownerUid', 'orderId', 'branchId', 'reason',
+          'refundAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'returnId', 'ownerUid', 'orderId', 'branchId', 'reason',
+          'refundAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.returnId)
+        && data.returnId == returnId
+        && isValidId(data.ownerUid)
+        && isValidId(data.orderId)
+        && isValidBranchId(data.branchId)
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 240
+        && data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 500000
+        && data.status is string && data.status in ['PendingDropoff', 'CreditedToWallet', 'Rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffAccount(data, staffId) {
+      return data.keys().hasAll([
+          'userId', 'name', 'phone', 'password', 'role', 'branchId',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'name', 'phone', 'email', 'password', 'role',
+          'customRoleTitle', 'requiresPortalLogin', 'shiftTiming',
+          'addedBy', 'branchId', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == staffId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]+$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.password is string && data.password.size() >= 4 && data.password.size() <= 160
+        && data.role is string && data.role.size() >= 2 && data.role.size() <= 48
+        && (!('customRoleTitle' in data) || (data.customRoleTitle is string && data.customRoleTitle.size() <= 80))
+        && (!('requiresPortalLogin' in data) || data.requiresPortalLogin is bool)
+        && (!('shiftTiming' in data) || (data.shiftTiming is string && data.shiftTiming.size() <= 64))
+        && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 120))
+        && data.branchId is string && data.branchId in ['Banswara', 'Sagwara', 'Dungarpur', 'ALL']
+        && data.status is string && data.status in ['active', 'blocked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLog(data, attendanceId) {
+      return data.keys().hasAll([
+          'attendanceId', 'staffUserId', 'staffName', 'staffPhone', 'staffRole',
+          'branchId', 'dateStr', 'checkInTime', 'isLate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'attendanceId', 'staffUserId', 'staffName', 'staffPhone', 'staffRole',
+          'branchId', 'dateStr', 'checkInTime', 'checkOutTime',
+          'totalHoursWorked', 'isLate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.attendanceId)
+        && data.attendanceId == attendanceId
+        && isValidId(data.staffUserId)
+        && data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 120
+        && data.staffPhone is string && data.staffPhone.size() >= 10 && data.staffPhone.size() <= 24 && data.staffPhone.matches('^[0-9+\\-\\s]+$')
+        && data.staffRole is string && data.staffRole.size() >= 2 && data.staffRole.size() <= 64
+        && isValidBranchId(data.branchId)
+        && data.dateStr is string && data.dateStr.size() == 10 && data.dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.checkInTime is string && data.checkInTime.size() <= 48
+        && (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 48))
+        && (!('totalHoursWorked' in data) || (data.totalHoursWorked is number && data.totalHoursWorked >= 0 && data.totalHoursWorked <= 48))
+        && data.isLate is bool
+        && data.status is string && data.status in ['Present_OnDuty', 'Checked_Out']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // 0. Health Connection Probe (Non-PII single document get for startup check)
+    // -----------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 1. Admins Directory
+    // -----------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(adminUid)
+        && isBootstrappedAdmin()
+        && isValidAdminAccount(incoming(), adminUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminUid)
+        && isBootstrappedAdmin()
+        && isValidAdminAccount(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. Branches Storefront Settings (Public non-PII delivery zones)
+    // -----------------------------------------------------------------------
+    match /branches/{branchId} {
+      allow get: if isValidBranchId(branchId);
+      allow list: if true;
+      allow create: if isValidBranchId(branchId)
+        && isAdmin()
+        && isValidBranchConfig(incoming(), branchId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidBranchId(branchId)
+        && isAdmin()
+        && isValidBranchConfig(incoming(), branchId)
+        && incoming().branchId == existing().branchId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 2B. Store Closing Hours & Status (Non-PII Public Storefront Schedule)
+    // -----------------------------------------------------------------------
+    match /store_hours/{vendorId} {
+      allow get: if isValidId(vendorId);
+      allow list: if true;
+      allow create: if isValidId(vendorId)
+        && isAdmin()
+        && isValidStoreHoursConfig(incoming(), vendorId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(vendorId)
+        && isAdmin()
+        && isValidStoreHoursConfig(incoming(), vendorId)
+        && incoming().vendorId == existing().vendorId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. Public Storefront Catalog (Non-PII)
+    // -----------------------------------------------------------------------
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId)
+        && isAdmin()
+        && isValidProduct(incoming(), productId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId)
+        && isAdmin()
+        && isValidProduct(incoming(), productId)
+        && incoming().productId == existing().productId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Customer Private Profiles (Strict PII Owner Isolation)
+    // -----------------------------------------------------------------------
+    match /customer_profiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().returnWalletBalance == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().returnWalletBalance <= existing().returnWalletBalance
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isRegistered', 'name', 'phone', 'address',
+              'selectedBranchId', 'homeTown', 'termsAccepted',
+              'jurisdictionAccepted', 'returnWalletBalance', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. Orders (Strict Owner & Master Admin Isolation + Action-Based Updates)
+    // -----------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(orderId)
+        && isVerified()
+        && isValidOrder(incoming(), orderId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(orderId)
+        && isVerified()
+        && isValidOrder(incoming(), orderId)
+        && incoming().orderId == existing().orderId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Master Admin operational dispatch, QC, delivery, and credit-note reconciliation
+          isAdmin() ||
+          // Tier 2: Customer Action — Cancel ONLY before dispatch (Pending -> Cancelled)
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'Pending'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'creditNoteNumber', 'creditNoteReason', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. Self-Return Warehouse Passes (Master Gate checking parent Order)
+    // -----------------------------------------------------------------------
+    match /self_returns/{returnId} {
+      allow get: if isValidId(returnId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(returnId)
+        && isVerified()
+        && isValidSelfReturn(incoming(), returnId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'PendingDropoff'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status in ['Delivered', 'Escrow_Released']
+        && (
+          get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.ownerUid == request.auth.uid
+          || isAdmin()
+        );
+
+      allow update: if isValidId(returnId)
+        && isAdmin()
+        && isValidSelfReturn(incoming(), returnId)
+        && incoming().returnId == existing().returnId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(returnId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. Staff Roster Accounts (Strict Master Admin PII & Credential Isolation)
+    // -----------------------------------------------------------------------
+    match /staff_roster/{staffId} {
+      allow get: if isValidId(staffId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(staffId)
+        && isAdmin()
+        && isValidStaffAccount(incoming(), staffId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(staffId)
+        && isAdmin()
+        && isValidStaffAccount(incoming(), staffId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(staffId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. Warehouse Staff Attendance Logs (Strict Master Admin Isolation)
+    // -----------------------------------------------------------------------
+    match /attendance_logs/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(attendanceId)
+        && isAdmin()
+        && isValidAttendanceLog(incoming(), attendanceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(attendanceId)
+        && isAdmin()
+        && isValidAttendanceLog(incoming(), attendanceId)
+        && incoming().attendanceId == existing().attendanceId
+        && incoming().staffUserId == existing().staffUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+  }
+}

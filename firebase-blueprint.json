@@ -1,0 +1,688 @@
+{
+  "entities": {
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Bootstrapped Master Admin record authorized to manage all three Rajasthan hubs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["MasterAdmin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "role", "createdAt", "updatedAt"]
+    },
+    "BranchConfig": {
+      "title": "BranchConfig",
+      "description": "Public non-PII warehouse hub delivery settings for Banswara, Sagwara, and Dungarpur.",
+      "type": "object",
+      "properties": {
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "manualDeliveryCharge": {
+          "type": "number"
+        },
+        "billingFirmName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9]*$"
+        },
+        "maxCodCashLimitPerRider": {
+          "type": "number"
+        },
+        "customerCareNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]*$"
+        },
+        "riderSupportNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]*$"
+        },
+        "vendorHelplineNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]*$"
+        },
+        "tradeLicenseNo": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["branchId", "name", "manualDeliveryCharge", "updatedAt"]
+    },
+    "StoreHoursConfig": {
+      "title": "StoreHoursConfig",
+      "description": "Public non-PII shop closing time and open/closed status for vendors across hubs.",
+      "type": "object",
+      "properties": {
+        "vendorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "closingTime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9:]{4,5}$"
+        },
+        "isClosed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["vendorId", "branchId", "shopName", "closingTime", "isClosed", "updatedAt"]
+    },
+    "CatalogProduct": {
+      "title": "CatalogProduct",
+      "description": "Storefront product document stored without PII for public shopping and stock sync.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vendorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "price": {
+          "type": "number"
+        },
+        "stockQuantity": {
+          "type": "number"
+        },
+        "branchStock": {
+          "type": "object"
+        },
+        "categoryType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "isActiveSeasonal": {
+          "type": "boolean"
+        },
+        "isBlockedByAdmin": {
+          "type": "boolean"
+        },
+        "isDashboardAdminProduct": {
+          "type": "boolean"
+        },
+        "customDeliveryFee": {
+          "type": "number"
+        },
+        "shelfRack": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "productId",
+        "vendorId",
+        "name",
+        "barcode",
+        "price",
+        "stockQuantity",
+        "categoryType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerCloudProfile": {
+      "title": "CustomerCloudProfile",
+      "description": "Private customer registration profile and Return Wallet balance strictly isolated to owner and admin.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isRegistered": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]*$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "selectedBranchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "homeTown": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "termsAccepted": {
+          "type": "boolean"
+        },
+        "jurisdictionAccepted": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "returnWalletBalance": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "isRegistered",
+        "name",
+        "phone",
+        "address",
+        "selectedBranchId",
+        "termsAccepted",
+        "jurisdictionAccepted",
+        "returnWalletBalance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudOrder": {
+      "title": "CloudOrder",
+      "description": "Customer order record with financial tax metrics and rider workflow isolated to owner and admin.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "vendorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "customerAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["UPI", "CARD", "COD"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending",
+            "QC_Passed",
+            "Scanned",
+            "Delivering",
+            "Delivered",
+            "QC_Rejected",
+            "Location_Out_Of_Range",
+            "Cancelled_NoResponse",
+            "Cancelled",
+            "Returned",
+            "Escrow_Released"
+          ]
+        },
+        "itemTotal": {
+          "type": "number"
+        },
+        "deliveryCharge": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "returnWalletUsed": {
+          "type": "number"
+        },
+        "payableAfterWallet": {
+          "type": "number"
+        },
+        "platformCommission": {
+          "type": "number"
+        },
+        "tcsAmount": {
+          "type": "number"
+        },
+        "tdsAmount": {
+          "type": "number"
+        },
+        "vendorPayout": {
+          "type": "number"
+        },
+        "deliveryOtp": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[0-9]+$"
+        },
+        "parcelBarcode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "items": {
+          "type": "array"
+        },
+        "creditNoteNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "creditNoteReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "ownerUid",
+        "branchId",
+        "vendorId",
+        "customerName",
+        "customerPhone",
+        "customerAddress",
+        "paymentMethod",
+        "status",
+        "itemTotal",
+        "deliveryCharge",
+        "totalAmount",
+        "deliveryOtp",
+        "parcelBarcode",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSelfReturn": {
+      "title": "CloudSelfReturn",
+      "description": "Warehouse Counter Self-Return Dropoff Pass referencing a valid customer order.",
+      "type": "object",
+      "properties": {
+        "returnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "refundAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PendingDropoff", "CreditedToWallet", "Rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "returnId",
+        "ownerUid",
+        "orderId",
+        "branchId",
+        "reason",
+        "refundAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudStaffAccount": {
+      "title": "CloudStaffAccount",
+      "description": "Private Master Admin managed staff roster account synchronized across admin devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "password": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "customRoleTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "requiresPortalLogin": {
+          "type": "boolean"
+        },
+        "shiftTiming": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur", "ALL"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "blocked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "phone",
+        "password",
+        "role",
+        "branchId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAttendanceLog": {
+      "title": "CloudAttendanceLog",
+      "description": "Private warehouse staff face-photo check-in and check-out attendance log isolated to admin.",
+      "type": "object",
+      "properties": {
+        "attendanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "staffPhone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "staffRole": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur"]
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "checkInTime": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "checkOutTime": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "totalHoursWorked": {
+          "type": "number"
+        },
+        "isLate": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Present_OnDuty", "Checked_Out"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attendanceId",
+        "staffUserId",
+        "staffName",
+        "staffPhone",
+        "staffRole",
+        "branchId",
+        "dateStr",
+        "checkInTime",
+        "isLate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Bootstrapped Master Admin accounts verified with email."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/BranchConfig" },
+      "description": "Public hub storefront configuration for Banswara, Sagwara, and Dungarpur."
+    },
+    "/store_hours/{vendorId}": {
+      "schema": { "$ref": "#/entities/StoreHoursConfig" },
+      "description": "Public shop closingTime and open/closed status across all three hubs."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/CatalogProduct" },
+      "description": "Publicly browsable hypermarket catalog synced across customer and staff portals."
+    },
+    "/customer_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerCloudProfile" },
+      "description": "Customer PII and Return Wallet balance strictly scoped to authenticated owner or Master Admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/CloudOrder" },
+      "description": "Customer orders isolated to order ownerUid and Master Admin."
+    },
+    "/self_returns/{returnId}": {
+      "schema": { "$ref": "#/entities/CloudSelfReturn" },
+      "description": "Warehouse Counter Self-Return Dropoff passes linked to parent orderId."
+    },
+    "/staff_roster/{staffId}": {
+      "schema": { "$ref": "#/entities/CloudStaffAccount" },
+      "description": "Private staff login accounts strictly restricted to Master Admin."
+    },
+    "/attendance_logs/{attendanceId}": {
+      "schema": { "$ref": "#/entities/CloudAttendanceLog" },
+      "description": "Private daily warehouse staff check-in/check-out records strictly restricted to Master Admin."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Ma Didi Supar Mall",
+  "description": "Multi-portal hypermarket operations platform for Ma Didi Supar Mall with Customer App, Vendor Panel, Rider App, and Manager Control Center.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
