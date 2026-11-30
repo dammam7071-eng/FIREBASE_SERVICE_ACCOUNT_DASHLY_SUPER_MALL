@@ -79,87 +79,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Zone 2: Portal Navigation (Filtered cleanly by portalScope so public customers never see staff/vendor controls) */}
-        {!isSinglePortalLocked && (
-          <nav className="hidden lg:flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/60 overflow-x-auto">
-            {showAllCustomerControls && (
-              <>
-                <button
-                  onClick={() => onSelectMode('customer')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
-                    currentMode === 'customer'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                  }`}
-                >
-                  {t('nav.customer', 'ग्राहक ऐप', 'Customer App')}
-                </button>
-                <button
-                  onClick={() => onSelectMode('vendor')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
-                    currentMode === 'vendor'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                  }`}
-                >
-                  {t('nav.vendor', 'वेंडर पोर्टल', 'Vendor Panel')}
-                </button>
-                <button
-                  onClick={() => onSelectMode('rider')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
-                    currentMode === 'rider'
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                  }`}
-                >
-                  {t('nav.rider', 'राइडर ऐप', 'Rider App')}
-                </button>
-              </>
-            )}
-            <button
-              onClick={() => onSelectMode('master_admin')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                currentMode === 'master_admin'
-                  ? 'bg-red-900 text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <Crown className="w-3.5 h-3.5 text-amber-400" />
-              <span>{t('nav.admin', 'मास्टर एडमिन', 'Master Admin')}</span>
-            </button>
-            <button
-              onClick={() => onSelectMode('branch_manager')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                currentMode === 'branch_manager' || currentMode === 'manager'
-                  ? 'bg-indigo-900 text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <span>👔 {t('nav.manager', 'प्रबंधक', 'Manager')}</span>
-            </button>
-            <button
-              onClick={() => onSelectMode('branch_supervisor')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                currentMode === 'branch_supervisor'
-                  ? 'bg-teal-800 text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <span>📋 {t('nav.supervisor', 'सुपरवाइज़र', 'Supervisor')}</span>
-            </button>
-            <button
-              onClick={() => onSelectMode('warehouse')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                currentMode === 'warehouse'
-                  ? 'bg-cyan-800 text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <span>📦 {t('nav.warehouse', 'वेयरहाउस', 'Warehouse')}</span>
-            </button>
-          </nav>
-        )}
-
         {/* Zone 3: Branch Selector & Primary Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Strict Rule: ONLY Master Admin can switch branch hubs! All other portals (vendor, rider, manager, supervisor, warehouse) are locked to their authorized branch */}
@@ -326,86 +245,97 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobile Sub-Navigation Bar (Hidden when locked to single Customer/Vendor/Rider URL) */}
+      {/* Dedicated Full-Width Portal Switcher Bar (Always visible on Laptop & Mobile — Never Clipped) */}
       {!isSinglePortalLocked && (
-        <div className="lg:hidden bg-slate-100 border-t border-slate-200">
-          <div className="flex overflow-x-auto px-4 py-2 gap-2 text-xs scrollbar-none">
+        <nav
+          aria-label="Portal Switcher"
+          className="bg-slate-100/95 border-t border-slate-200"
+        >
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center gap-2 text-xs">
             {showAllCustomerControls && (
               <>
                 <button
+                  type="button"
                   onClick={() => onSelectMode('customer')}
-                  className={`px-3 py-1 font-semibold rounded-lg shrink-0 ${
+                  className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     currentMode === 'customer'
-                      ? 'bg-emerald-600 text-white shadow-xs font-bold'
-                      : 'bg-white text-slate-700 border border-slate-200'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {t('nav.customer', 'ग्राहक', 'Customer')}
+                  {t('nav.customer', 'ग्राहक ऐप', 'Customer App')}
                 </button>
                 <button
+                  type="button"
                   onClick={() => onSelectMode('vendor')}
-                  className={`px-3 py-1 font-semibold rounded-lg shrink-0 ${
+                  className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     currentMode === 'vendor'
-                      ? 'bg-blue-600 text-white shadow-xs font-bold'
-                      : 'bg-white text-slate-700 border border-slate-200'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {t('nav.vendor', 'वेंडर', 'Vendor')}
+                  {t('nav.vendor', 'वेंडर पोर्टल', 'Vendor Panel')}
                 </button>
                 <button
+                  type="button"
                   onClick={() => onSelectMode('rider')}
-                  className={`px-3 py-1 font-semibold rounded-lg shrink-0 ${
+                  className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     currentMode === 'rider'
-                      ? 'bg-amber-600 text-white shadow-xs font-bold'
-                      : 'bg-white text-slate-700 border border-slate-200'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {t('nav.rider', 'राइडर', 'Rider')}
+                  {t('nav.rider', 'राइडर ऐप', 'Rider App')}
                 </button>
               </>
             )}
             <button
+              type="button"
               onClick={() => onSelectMode('master_admin')}
-              className={`px-3 py-1 font-bold rounded-lg shrink-0 ${
+              className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
                 currentMode === 'master_admin'
                   ? 'bg-red-900 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              {t('nav.admin', 'एडमिन', 'Admin')}
+              <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>{t('nav.admin', 'मास्टर एडमिन', 'Master Admin')}</span>
             </button>
             <button
+              type="button"
               onClick={() => onSelectMode('branch_manager')}
-              className={`px-3 py-1 font-bold rounded-lg shrink-0 ${
+              className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 currentMode === 'branch_manager' || currentMode === 'manager'
                   ? 'bg-indigo-900 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              👔 {t('nav.manager', 'प्रबंधक', 'Manager')}
+              <span>👔 {t('nav.manager', 'शाखा प्रबंधक', 'Manager')}</span>
             </button>
             <button
+              type="button"
               onClick={() => onSelectMode('branch_supervisor')}
-              className={`px-3 py-1 font-bold rounded-lg shrink-0 ${
+              className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 currentMode === 'branch_supervisor'
                   ? 'bg-teal-800 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              📋 {t('nav.supervisor', 'सुपरवाइज़र', 'Supervisor')}
+              <span>📋 {t('nav.supervisor', 'सुपरवाइज़र', 'Supervisor')}</span>
             </button>
             <button
+              type="button"
               onClick={() => onSelectMode('warehouse')}
-              className={`px-3 py-1 font-bold rounded-lg shrink-0 ${
+              className={`px-3.5 py-1.5 font-bold rounded-lg transition-all whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                 currentMode === 'warehouse'
                   ? 'bg-cyan-800 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              📦 {t('nav.warehouse', 'वेयरहाउस', 'Warehouse')}
+              <span>📦 {t('nav.warehouse', 'वेयरहाउस', 'Warehouse')}</span>
             </button>
           </div>
-        </div>
+        </nav>
       )}
 
       {/* Target Spec Notice Bar */}
