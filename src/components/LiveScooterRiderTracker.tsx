@@ -46,7 +46,7 @@ export const LiveScooterRiderTracker: React.FC<LiveScooterRiderTrackerProps> = (
   const riderPhone = '+91-98292-11445';
   const scooterReg = 'RJ-03-SB-4492 (TVS Jupiter Express)';
   const parcelBarcode = order?.riderWorkflow?.parcelBarcode || 'PCK-892100';
-  const deliveryOtp = order?.riderWorkflow?.deliveryOtp || '4192';
+  const deliveryOtp = order?.riderWorkflow?.deliveryOtp || '••••';
 
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white rounded-3xl p-5 sm:p-7 shadow-xl border border-emerald-500/30 overflow-hidden relative space-y-5">

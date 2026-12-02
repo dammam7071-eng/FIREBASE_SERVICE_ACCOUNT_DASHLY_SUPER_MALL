@@ -41,6 +41,12 @@ import {
   SystemSetting,
   User,
 } from '../types';
+import {
+  generateSecureOtp,
+  hashCredential,
+  isHashedCredential,
+  isNonLoginMarker,
+} from '../utils/security';
 
 export interface CloudSessionState {
   authReady: boolean;
@@ -531,7 +537,7 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
               name: String(raw.name || 'Dashly Staff'),
               phone: String(raw.phone || '9414000001'),
               email: String(raw.email || `${raw.phone || d.id}@dashly.in`),
-              password: String(raw.password || 'dashly123'),
+              password: String(raw.password || 'PASSWORD_RESET_REQUIRED'),
               role: (raw.role as StaffRole) || 'WarehouseStaff',
               customRoleTitle: raw.customRoleTitle ? String(raw.customRoleTitle) : undefined,
               requiresPortalLogin:
@@ -637,7 +643,7 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
               tcsAmount: Number(raw.tcsAmount || 0),
               tdsAmount: Number(raw.tdsAmount || 0),
               vendorPayout: Number(raw.vendorPayout || 0),
-              deliveryOtp: String(raw.deliveryOtp || '0000'),
+              deliveryOtp: String(raw.deliveryOtp || '').replace(/\D/g, '').slice(0, 6) || generateSecureOtp(),
               parcelBarcode: String(raw.parcelBarcode || `PKG-${d.id}`),
               items: Array.isArray(raw.items) ? raw.items : [],
               creditNoteNumber: raw.creditNoteNumber ? String(raw.creditNoteNumber) : undefined,
@@ -1011,7 +1017,8 @@ export const FirebaseSyncService = {
         tcsAmount: Math.max(0, Number(order.pricing.tcsAmount || 0)),
         tdsAmount: Math.max(0, Number(order.pricing.tdsAmount || 0)),
         vendorPayout: Math.max(0, Number(order.pricing.vendorPayout || 0)),
-        deliveryOtp: clampStr(order.riderWorkflow.deliveryOtp, 12, '1234').replace(/\D/g, '') || '1234',
+        deliveryOtp:
+          clampStr(order.riderWorkflow.deliveryOtp, 12, '').replace(/\D/g, '') || generateSecureOtp(),
         parcelBarcode: sanitizeId(order.riderWorkflow.parcelBarcode, `PKG-${orderId}`).slice(0, 64),
         items: boundedItems,
         createdAt: serverTimestamp(),
@@ -1217,8 +1224,13 @@ export const FirebaseSyncService = {
     const validPhone = rawPhone.length >= 10 ? rawPhone : '9414000001';
     const rawBranch = String(staff.branchId || 'Banswara');
     const validBranch = rawBranch === 'ALL' ? 'ALL' : sanitizeBranchId(rawBranch);
-    const validPassword = clampStr(staff.password, 160, 'dashly123');
-    const safePassword = validPassword.length >= 4 ? validPassword : 'dashly123';
+    const rawPass = String(staff.password || '').trim();
+    const hashedOrMarker = !rawPass
+      ? 'PASSWORD_RESET_REQUIRED'
+      : isNonLoginMarker(rawPass) || isHashedCredential(rawPass)
+      ? rawPass
+      : hashCredential(rawPass);
+    const safePassword = clampStr(hashedOrMarker, 160, 'PASSWORD_RESET_REQUIRED');
 
     try {
       const ref = doc(db, 'staff_roster', staffId);

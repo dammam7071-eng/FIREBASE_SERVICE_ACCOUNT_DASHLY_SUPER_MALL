@@ -250,18 +250,35 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
   // Handle Existing Vendor Login
   const handleExistingLogin = (e: React.FormEvent) => {
     e.preventDefault();
+    setLoginError(null);
+    const cleanPhoneInput = existingMobile.replace(/\D/g, '').slice(-10);
+    const cleanPin = existingPin.replace(/\D/g, '').trim();
+
+    if (cleanPin.length !== 4) {
+      setLoginError('कृपया अपने पंजीकृत मोबाइल नंबर के अंतिम 4 अंक (वेंडर पिन) दर्ज करें।');
+      return;
+    }
+
     const vendor = allVendors.find(
       (v) =>
-        v.userId === selectedExistingId ||
-        (existingMobile && v.phone.replace(/[^0-9]/g, '').includes(existingMobile.trim()))
+        (cleanPhoneInput.length >= 10 &&
+          v.phone.replace(/\D/g, '').slice(-10) === cleanPhoneInput) ||
+        (!cleanPhoneInput && v.userId === selectedExistingId)
     );
 
-    if (vendor) {
-      onSelectVendor(vendor.userId);
-      onClose();
-    } else {
+    if (!vendor) {
       setLoginError('इस मोबाइल नंबर अथवा वेंडर आईडी से कोई पंजीकृत दुकान नहीं मिली।');
+      return;
     }
+
+    const expectedPin = vendor.phone.replace(/\D/g, '').slice(-4);
+    if (!expectedPin || cleanPin !== expectedPin) {
+      setLoginError('गलत वेंडर पिन! कृपया दुकान के पंजीकृत मोबाइल नंबर के अंतिम 4 अंक दर्ज करें।');
+      return;
+    }
+
+    onSelectVendor(vendor.userId);
+    onClose();
   };
 
   return (
@@ -916,7 +933,7 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">
-                4-अंकों का वेंडर पिन / OTP (डेमो: 1234)
+                4-अंकों का वेंडर पिन (पंजीकृत मोबाइल के अंतिम 4 अंक) *
               </label>
               <input
                 type="password"

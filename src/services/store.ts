@@ -37,6 +37,18 @@ import {
 } from '../types';
 import { generateLogisticsBarcode, extractShortCode } from '../utils/parcelLabel';
 import { FirebaseSyncService } from './firebaseSync';
+import {
+  devLog,
+  generateSecureOtp,
+  hashCredential,
+  isHashedCredential,
+  isNonLoginMarker,
+  isSafeRasterImageDataUrl,
+  isWeakDefaultPassword,
+  maskSensitiveLogText,
+  validateNewPassword,
+  verifyCredential,
+} from '../utils/security';
 import heroMallImg from '../assets/images/hero_supar_mall_1793964656839.webp';
 import groceryImg from '../assets/images/product_fresh_groceries_1793964658363.webp';
 import festiveImg from '../assets/images/product_festive_gifting_1793964658011.webp';
@@ -162,8 +174,8 @@ export function resolveProductImageUrl(
       }
     }
     if (lower.startsWith('data:image/')) {
-      // Guard against base64 images truncated by 600-char cloud clamping
-      if (raw.length > 610 || lower.includes('svg+xml')) {
+      // Allow strictly verified raster image data URIs (blocks SVG/HTML XSS payloads and truncated cloud URIs)
+      if (raw.length > 610 && isSafeRasterImageDataUrl(raw, 400000)) {
         return raw;
       }
     } else if (lower.startsWith('https://') || lower.startsWith('http://')) {
@@ -475,7 +487,9 @@ export const INITIAL_STAFF_USERS: StaffUser[] = [
     userId: 'STAFF-ADMIN-01',
     name: 'Bharat Kumar Luhar (Master Admin)',
     email: 'admin@dashly.in',
-    password: 'admin123',
+    // No hardcoded default password: Master Admin authenticates via verified Google Sign-In
+    // or explicitly sets a strong custom password inside Master Admin Portal.
+    password: 'GOOGLE_AUTH_ONLY',
     role: 'MasterAdmin',
     branchId: 'ALL',
     phone: '9414000001',
@@ -2195,24 +2209,57 @@ function loadState(): MallStoreState {
         }
       });
 
-      const loadedUsers: User[] = Array.isArray(parsed.users) ? parsed.users : [];
+      const loadedUsers: User[] = (Array.isArray(parsed.users) ? parsed.users : []).map((u: User) => {
+        if (u.role === 'RiderApp' && u.riderPassword) {
+          const rp = String(u.riderPassword).trim();
+          if (isWeakDefaultPassword(rp) && !isSandboxPreviewHost()) {
+            return { ...u, riderPassword: 'PASSWORD_RESET_REQUIRED' };
+          }
+          if (!isNonLoginMarker(rp) && !isHashedCredential(rp)) {
+            return { ...u, riderPassword: hashCredential(rp) };
+          }
+        }
+        return u;
+      });
 
-      const loadedStaff: StaffUser[] = (parsed.staffUsers || INITIAL_STAFF_USERS).map((st: StaffUser) =>
-        st.userId === 'STAFF-ADMIN-01' || st.role === 'MasterAdmin'
-          ? { ...st, name: 'Bharat Kumar Luhar (Master Admin)' }
-          : st
-      );
+      const loadedStaff: StaffUser[] = (parsed.staffUsers || INITIAL_STAFF_USERS).map((st: StaffUser) => {
+        const normalizedName =
+          st.userId === 'STAFF-ADMIN-01' || st.role === 'MasterAdmin'
+            ? 'Bharat Kumar Luhar (Master Admin)'
+            : st.name;
+        let normalizedPass = String(st.password || '').trim();
+        if (
+          (st.userId === 'STAFF-ADMIN-01' || st.role === 'MasterAdmin') &&
+          normalizedPass.toLowerCase() === 'admin123'
+        ) {
+          normalizedPass = 'GOOGLE_AUTH_ONLY';
+        } else if (
+          normalizedPass &&
+          !isNonLoginMarker(normalizedPass) &&
+          !isHashedCredential(normalizedPass)
+        ) {
+          normalizedPass = hashCredential(normalizedPass);
+        }
+        return { ...st, name: normalizedName, password: normalizedPass || 'PASSWORD_RESET_REQUIRED' };
+      });
       INITIAL_STAFF_USERS.forEach((s) => {
         if (!loadedStaff.some((st) => st.userId === s.userId)) {
           loadedStaff.push(s);
         }
       });
 
-      const hydratedCurrentStaff =
-        parsed.currentStaffUser &&
-        (parsed.currentStaffUser.userId === 'STAFF-ADMIN-01' || parsed.currentStaffUser.role === 'MasterAdmin')
-          ? { ...parsed.currentStaffUser, name: 'Bharat Kumar Luhar (Master Admin)' }
-          : parsed.currentStaffUser || null;
+      const hydratedCurrentStaff = parsed.currentStaffUser
+        ? {
+            ...parsed.currentStaffUser,
+            name:
+              parsed.currentStaffUser.userId === 'STAFF-ADMIN-01' ||
+              parsed.currentStaffUser.role === 'MasterAdmin'
+                ? 'Bharat Kumar Luhar (Master Admin)'
+                : parsed.currentStaffUser.name,
+            // Never keep passwords in active session object
+            password: '',
+          }
+        : null;
 
       const loadedOrders: Order[] = Array.isArray(parsed.orders) ? parsed.orders : [];
 
@@ -2343,9 +2390,34 @@ const listeners = new Set<Listener>();
 
 function saveAndNotify() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // Sanitize browser localStorage snapshot: zero plaintext passwords, strip session credential field, mask sensitive log text
+    const sanitizedSnapshot: MallStoreState = {
+      ...state,
+      currentStaffUser: state.currentStaffUser
+        ? { ...state.currentStaffUser, password: '' }
+        : null,
+      staffUsers: state.staffUsers.map((st) => ({
+        ...st,
+        password:
+          !st.password || isNonLoginMarker(st.password) || isHashedCredential(st.password)
+            ? st.password
+            : hashCredential(st.password),
+      })),
+      users: state.users.map((u) =>
+        u.role === 'RiderApp' && u.riderPassword && !isNonLoginMarker(u.riderPassword) && !isHashedCredential(u.riderPassword)
+          ? { ...u, riderPassword: hashCredential(u.riderPassword) }
+          : u
+      ),
+      notifications: state.notifications.map((n) => ({
+        ...n,
+        message: maskSensitiveLogText(n.message),
+      })),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedSnapshot));
   } catch (e) {
-    console.error('Storage save error:', e);
+    if (import.meta.env.DEV) {
+      console.error('Storage save error:', e);
+    }
   }
   listeners.forEach((l) => l());
 }
@@ -3079,7 +3151,7 @@ export const MallStore = {
     message: string,
     category: WhatsAppNotification['category']
   ) {
-    console.log(`[WHATSAPP AUTOMATED SENT to ${phone}]:\n${message}`);
+    devLog(`[WHATSAPP AUTOMATED SENT to ${phone}]:\n${maskSensitiveLogText(message)}`);
     const notification: WhatsAppNotification = {
       id: `WN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       phone,
@@ -3718,7 +3790,7 @@ export const MallStore = {
       }
 
       const { parcelBarcode } = generateLogisticsBarcode();
-      const deliveryOtp = Math.floor(1000 + Math.random() * 9000).toString();
+      const deliveryOtp = generateSecureOtp();
       const sellerType: 'DASHLY_WAREHOUSE' | 'VENDOR' = isDashlyShipment
         ? 'DASHLY_WAREHOUSE'
         : 'VENDOR';
@@ -5570,7 +5642,18 @@ export const MallStore = {
       return false;
     });
 
-    if (!user || user.password !== cleanPass) {
+    if (!user) {
+      recordAuthFailure('staff');
+      return { success: false, error: 'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।' };
+    }
+    if (user.password === 'GOOGLE_AUTH_ONLY') {
+      return {
+        success: false,
+        error:
+          'Master Admin के लिए डिफ़ॉल्ट पासवर्ड सुरक्षा कारणों से बंद है। कृपया ऊपर "Google से Master Admin लॉगिन" बटन का उपयोग करें।',
+      };
+    }
+    if (!verifyCredential(cleanPass, user.password)) {
       recordAuthFailure('staff');
       return { success: false, error: 'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।' };
     }
@@ -5581,13 +5664,19 @@ export const MallStore = {
       return { success: false, error: 'यह स्टाफ खाता ब्लॉक (रोक) दिया गया है। कृपया मैनेजर या मास्टर एडमिन से संपर्क करें।' };
     }
 
+    // Transparently upgrade any legacy plaintext staff password to salted PBKDF2-SHA256 hash
+    if (!isHashedCredential(user.password)) {
+      user.password = hashCredential(cleanPass);
+      void FirebaseSyncService.syncStaffUserToCloud(user);
+    }
+
     resetAuthFailures('staff');
-    state.currentStaffUser = user;
+    state.currentStaffUser = { ...user, password: '' };
     if (user.branchId && user.branchId !== 'ALL') {
       state.selectedBranchId = user.branchId;
     }
     saveAndNotify();
-    return { success: true, staff: user };
+    return { success: true, staff: state.currentStaffUser };
   },
 
   loginMasterAdminViaVerifiedGoogle(
@@ -5605,9 +5694,9 @@ export const MallStore = {
       return { success: false, error: 'Master Admin खाता उपलब्ध नहीं है।' };
     }
     resetAuthFailures('staff');
-    state.currentStaffUser = adminUser;
+    state.currentStaffUser = { ...adminUser, password: '' };
     saveAndNotify();
-    return { success: true, staff: adminUser };
+    return { success: true, staff: state.currentStaffUser };
   },
 
   logoutStaff() {
@@ -5620,7 +5709,7 @@ export const MallStore = {
     if (staff && !isSandboxPreviewHost()) {
       return;
     }
-    state.currentStaffUser = staff;
+    state.currentStaffUser = staff ? { ...staff, password: '' } : null;
     if (staff && staff.branchId && staff.branchId !== 'ALL') {
       state.selectedBranchId = staff.branchId;
     }
@@ -5631,17 +5720,15 @@ export const MallStore = {
     userId: string,
     newPassword: string
   ): { success: boolean; error?: string } {
-    if (!newPassword || newPassword.trim().length < 4) {
-      return { success: false, error: 'पासवर्ड कम से कम 4 अक्षरों का होना चाहिए।' };
+    const check = validateNewPassword(newPassword, 6);
+    if (!check.valid) {
+      return { success: false, error: check.error };
     }
     const idx = state.staffUsers.findIndex((s) => s.userId === userId);
     if (idx === -1) {
       return { success: false, error: 'स्टाफ सदस्य नहीं मिला।' };
     }
-    state.staffUsers[idx].password = newPassword.trim();
-    if (state.currentStaffUser && state.currentStaffUser.userId === userId) {
-      state.currentStaffUser = { ...state.currentStaffUser, password: newPassword.trim() };
-    }
+    state.staffUsers[idx].password = hashCredential(newPassword.trim());
     saveAndNotify();
     void FirebaseSyncService.syncStaffUserToCloud(state.staffUsers[idx]);
     return { success: true };
@@ -5652,17 +5739,15 @@ export const MallStore = {
     targetUserId: string,
     newPassword: string
   ): { success: boolean; error?: string } {
-    if (!newPassword || newPassword.trim().length < 4) {
-      return { success: false, error: 'नया पासवर्ड कम से कम 4 अक्षरों का होना चाहिए।' };
+    const check = validateNewPassword(newPassword, 6);
+    if (!check.valid) {
+      return { success: false, error: check.error };
     }
     const staff = state.staffUsers.find((s) => s.userId === targetUserId);
     if (!staff) {
       return { success: false, error: 'स्टाफ सदस्य नहीं मिला।' };
     }
-    staff.password = newPassword.trim();
-    if (state.currentStaffUser && state.currentStaffUser.userId === targetUserId) {
-      state.currentStaffUser = { ...state.currentStaffUser, password: newPassword.trim() };
-    }
+    staff.password = hashCredential(newPassword.trim());
     saveAndNotify();
     void FirebaseSyncService.syncStaffUserToCloud(staff);
     return { success: true };
@@ -5674,8 +5759,9 @@ export const MallStore = {
     newPassword: string,
     managerBranchId: string
   ): { success: boolean; error?: string } {
-    if (!newPassword || newPassword.trim().length < 4) {
-      return { success: false, error: 'नया पासवर्ड कम से कम 4 अक्षरों का होना चाहिए।' };
+    const check = validateNewPassword(newPassword, 6);
+    if (!check.valid) {
+      return { success: false, error: check.error };
     }
     const staff = state.staffUsers.find((s) => s.userId === targetUserId);
     if (!staff) {
@@ -5687,7 +5773,7 @@ export const MallStore = {
     if (staff.branchId !== managerBranchId) {
       return { success: false, error: 'आप केवल अपनी शाखा के स्टाफ का पासवर्ड बदल सकते हैं।' };
     }
-    staff.password = newPassword.trim();
+    staff.password = hashCredential(newPassword.trim());
     saveAndNotify();
     void FirebaseSyncService.syncStaffUserToCloud(staff);
     return { success: true };
@@ -5761,8 +5847,9 @@ export const MallStore = {
     };
 
     if (requiresLogin) {
-      if (cleanPassword.length < 4) {
-        return { success: false, error: 'पासवर्ड कम से कम 4 अक्षरों का होना चाहिए।' };
+      const passCheck = validateNewPassword(cleanPassword, 6);
+      if (!passCheck.valid) {
+        return { success: false, error: passCheck.error };
       }
       const phoneLoginExists = state.staffUsers.some(
         (s) => s.requiresPortalLogin !== false && normalize10(s.phone) === phone10
@@ -5815,7 +5902,7 @@ export const MallStore = {
       email: requiresLogin
         ? cleanEmailInput || `${phone10}@dashly.in`
         : cleanEmailInput || 'हाज़िरी-स्टाफ (No Login)',
-      password: requiresLogin ? cleanPassword : 'NO_LOGIN',
+      password: requiresLogin ? hashCredential(cleanPassword) : 'NO_LOGIN',
       role: staffData.role,
       customRoleTitle: staffData.role === 'Custom' ? (staffData.customRoleTitle || '').trim() : undefined,
       requiresPortalLogin: requiresLogin,
@@ -7121,8 +7208,9 @@ export const MallStore = {
     if (!cleanName || !cleanPhone) {
       return { success: false, error: 'कृपया राइडर का पूरा नाम और मोबाइल नंबर दर्ज करें।' };
     }
-    if (cleanPass.length < 4) {
-      return { success: false, error: 'पासवर्ड कम से कम 4 अक्षरों/अंकों का होना चाहिए।' };
+    const passCheck = validateNewPassword(cleanPass, 6);
+    if (!passCheck.valid) {
+      return { success: false, error: passCheck.error };
     }
 
     const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-10);
@@ -7164,7 +7252,7 @@ export const MallStore = {
       totalTcsCollected: 0,
       currentCodCashInHand: 0,
       isOnline: false, // Checks in daily via Supervisor QR terminal
-      riderPassword: cleanPass,
+      riderPassword: hashCredential(cleanPass),
       vehicleNumber: riderData.vehicleNumber?.trim().toUpperCase() || '',
       drivingLicenseNo: riderData.drivingLicenseNo?.trim().toUpperCase() || '',
       aadhaarLast4: riderData.aadhaarLast4?.replace(/\D/g, '').slice(-4) || '',
@@ -7175,7 +7263,7 @@ export const MallStore = {
     MallStore.triggerWhatsApp(
       newRider.phone,
       newRider.name,
-      `🏍️ DASHLY SUPER MALL राइडर आईडी तैयार! आपकी Rider ID: ${newRider.userId} | पासवर्ड: ${cleanPass} | ब्रांच: ${newRider.branchId}। सुपरवाइज़र काउंटर पर लगा QR कोड स्कैन करके Rider App डाउनलोड करें और लॉगिन करें।`,
+      `🏍️ DASHLY SUPER MALL राइडर आईडी तैयार! आपकी Rider ID: ${newRider.userId} | ब्रांच: ${newRider.branchId}। सुपरवाइज़र काउंटर से अपना गोपनीय पासवर्ड लेकर Rider App लॉगिन करें।`,
       'ORDER_PLACED'
     );
 
@@ -7227,13 +7315,17 @@ export const MallStore = {
       };
     }
 
-    const expectedPass = rider.riderPassword || 'rider123';
-    if (cleanPass !== expectedPass) {
+    if (!rider.riderPassword || !verifyCredential(cleanPass, rider.riderPassword)) {
       recordAuthFailure('rider');
       return {
         success: false,
         error: 'गलत Rider ID / मोबाइल नंबर या पासवर्ड। कृपया ब्रांच मैनेजर से अपनी ID व पासवर्ड कन्फर्म करें।',
       };
+    }
+
+    if (!isHashedCredential(rider.riderPassword)) {
+      rider.riderPassword = hashCredential(cleanPass);
+      saveAndNotify();
     }
 
     resetAuthFailures('rider');
@@ -7245,17 +7337,18 @@ export const MallStore = {
     newPassword: string
   ): { success: boolean; error?: string } {
     const cleanPass = newPassword.trim();
-    if (cleanPass.length < 4) {
-      return { success: false, error: 'नया पासवर्ड कम से कम 4 अक्षरों/अंकों का होना चाहिए।' };
+    const passCheck = validateNewPassword(cleanPass, 6);
+    if (!passCheck.valid) {
+      return { success: false, error: passCheck.error };
     }
     const rider = state.users.find((u) => u.userId === riderId && u.role === 'RiderApp');
     if (!rider) return { success: false, error: 'राइडर नहीं मिला।' };
 
-    rider.riderPassword = cleanPass;
+    rider.riderPassword = hashCredential(cleanPass);
     MallStore.triggerWhatsApp(
       rider.phone,
       rider.name,
-      `🔑 DASHLY राइडर पासवर्ड अपडेट: आपकी Rider ID (${rider.userId}) का नया पासवर्ड "${cleanPass}" सेट कर दिया गया है।`,
+      `🔑 DASHLY राइडर पासवर्ड अपडेट: आपकी Rider ID (${rider.userId}) का नया सुरक्षित पासवर्ड ब्रांच मैनेजर द्वारा सेट कर दिया गया है।`,
       'OTP_ALERT'
     );
     saveAndNotify();

@@ -56,6 +56,7 @@ import {
 import { User, Product, Order, StaffUser, StaffRole, STAFF_ROLE_OPTIONS, CyberThreatLog, isOrderReturnedOrCancelled } from '../types';
 import { MallStore, BRANCHES } from '../services/store';
 import { FirebaseSyncService, CloudSessionState } from '../services/firebaseSync';
+import { isHashedCredential } from '../utils/security';
 import {
   DashlyWarehouseStockRegister,
   isDashlyOwnWarehouseProduct,
@@ -896,15 +897,16 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
       setAddStaffError('कृपया नए कस्टम पद का नाम लिखें (जैसे: Night Supervisor, Mechanic)।');
       return;
     }
-    if (requiresPortalLogin && newStaffPassword.trim().length < 4) {
-      setAddStaffError('लॉगिन एक्सेस वाले स्टाफ के लिए कम से कम 4 अक्षरों का पासवर्ड सेट करें।');
+    if (requiresPortalLogin && newStaffPassword.trim().length < 6) {
+      setAddStaffError('लॉगिन एक्सेस वाले स्टाफ के लिए कम से कम 6 अक्षरों का मज़बूत पासवर्ड सेट करें।');
       return;
     }
 
+    const oneTimePlainPass = newStaffPassword.trim();
     const res = MallStore.masterAdminCreateStaff({
       name: newStaffName.trim(),
       email: requiresPortalLogin ? newStaffEmail.trim() : '',
-      password: requiresPortalLogin ? newStaffPassword.trim() : '',
+      password: requiresPortalLogin ? oneTimePlainPass : '',
       role: newStaffRole,
       customRoleTitle: newStaffRole === 'Custom' ? customRoleTitle.trim() : undefined,
       requiresPortalLogin,
@@ -918,7 +920,7 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
     if (res.success && res.staff) {
       setFeedbackMsg(
         requiresPortalLogin
-          ? `✅ नया स्टाफ "${res.staff.name}" बन गया! लॉगिन मोबाइल ID: ${res.staff.phone} · पासवर्ड: ${res.staff.password}`
+          ? `✅ नया स्टाफ "${res.staff.name}" बन गया! लॉगिन मोबाइल ID: ${res.staff.phone} · पासवर्ड (एक बार नोट करें): ${oneTimePlainPass}`
           : `✅ नया स्टाफ सदस्य (${res.staff.name}) सफलतापूर्वक पंजीकृत हो गया!`
       );
       setNewStaffName('');
@@ -1021,10 +1023,16 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
         </div>
       </div>
 
-      {/* Default Password Security Reminder (auto-hides as soon as Master Admin changes default password) */}
+      {/* Default Password Security Reminder (auto-hides as soon as Master Admin sets a strong hashed password) */}
       {(() => {
         const masterAdminAccount = staffList.find((s) => s.role === 'MasterAdmin');
-        if (!masterAdminAccount || masterAdminAccount.password !== 'admin123') return null;
+        if (
+          !masterAdminAccount ||
+          (masterAdminAccount.password !== 'admin123' &&
+            masterAdminAccount.password !== 'GOOGLE_AUTH_ONLY')
+        ) {
+          return null;
+        }
         return (
           <div className="rounded-2xl bg-amber-50 border-2 border-amber-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
             <div className="flex items-start gap-3 text-xs text-amber-950">
@@ -1033,10 +1041,10 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
               </div>
               <div>
                 <div className="font-black text-sm">
-                  सुरक्षा सुझाव: अभी Master Admin का डिफ़ॉल्ट पासवर्ड सक्रिय है
+                  सुरक्षा लॉक सक्रिय: डिफ़ॉल्ट पासवर्ड बंद है (केवल Google लॉगिन चालू)
                 </div>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  लाइव वेबसाइट के लिए कृपया अभी अपना नया मजबूत पासवर्ड सेट करें ताकि कोई अनुमान न लगा सके।
+                  यदि आप Google के साथ-साथ बैकअप पासवर्ड से भी लॉगिन करना चाहते हैं, तो अभी अपना नया 6+ अक्षरों का मज़बूत पासवर्ड सेट करें।
                 </p>
               </div>
             </div>
@@ -2047,24 +2055,40 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
 
                       <td className="px-4 py-3">
                         {hasLoginAccess ? (
-                          <div className="flex items-center gap-2 font-mono">
-                            <span className="px-2 py-0.5 bg-slate-100 rounded text-slate-800">
-                              {isVisible ? staff.password : '••••••••'}
+                          staff.password === 'GOOGLE_AUTH_ONLY' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                              <ShieldCheck className="w-3 h-3" />
+                              केवल Google लॉगिन
                             </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setShowPasswordMap((prev) => ({
-                                  ...prev,
-                                  [staff.userId]: !prev[staff.userId],
-                                }))
-                              }
-                              className="text-slate-400 hover:text-slate-600"
-                              title={isVisible ? 'Hide Password' : 'Show Password'}
-                            >
-                              {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-                          </div>
+                          ) : staff.password === 'PASSWORD_RESET_REQUIRED' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                              रीसेट आवश्यक
+                            </span>
+                          ) : isHashedCredential(staff.password) ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                              <Lock className="w-3 h-3 text-emerald-600" />
+                              एन्क्रिप्टेड (सुरक्षित)
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-2 font-mono">
+                              <span className="px-2 py-0.5 bg-slate-100 rounded text-slate-800">
+                                {isVisible ? staff.password : '••••••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShowPasswordMap((prev) => ({
+                                    ...prev,
+                                    [staff.userId]: !prev[staff.userId],
+                                  }))
+                                }
+                                className="text-slate-400 hover:text-slate-600"
+                                title={isVisible ? 'Hide Password' : 'Show Password'}
+                              >
+                                {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                          )
                         ) : (
                           <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">
                             बिना लॉगिन
@@ -2086,7 +2110,7 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
 
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Copy Login Details for WhatsApp */}
+                          {/* Copy Login Details for WhatsApp (never exposes password hash) */}
                           {hasLoginAccess && (
                             <button
                               type="button"
@@ -2095,13 +2119,13 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                                   typeof window !== 'undefined'
                                     ? window.location.origin
                                     : 'https://www.dashlysupermall.com';
-                                const msg = `Dashly Super Mall लॉगिन विवरण\nनाम: ${staff.name}\nपद: ${roleLabel} (${staff.branchId})\nलॉगिन मोबाइल ID: ${loginPhone10}\nपासवर्ड: ${staff.password}\nपोर्टल लिंक: ${origin}/?mode=staff`;
+                                const msg = `Dashly Super Mall लॉगिन विवरण\nनाम: ${staff.name}\nपद: ${roleLabel} (${staff.branchId})\nलॉगिन मोबाइल ID: ${loginPhone10}\nपासवर्ड: (एडमिन द्वारा दिया गया गोपनीय पासवर्ड — भूलने पर पासवर्ड रीसेट करवाएं)\nपोर्टल लिंक: ${origin}/?mode=staff`;
                                 navigator.clipboard?.writeText(msg);
                                 setCopiedStaffLoginId(staff.userId);
                                 setTimeout(() => setCopiedStaffLoginId(null), 2000);
                               }}
                               className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg font-bold text-[11px] transition-colors flex items-center gap-1 shadow-2xs"
-                              title="लॉगिन मोबाइल ID व पासवर्ड कॉपी करें"
+                              title="लॉगिन मोबाइल ID व पोर्टल लिंक कॉपी करें"
                             >
                               {copiedStaffLoginId === staff.userId ? (
                                 <>

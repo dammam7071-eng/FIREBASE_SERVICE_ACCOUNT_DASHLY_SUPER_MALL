@@ -819,8 +819,13 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
       // Open Dashly COD Collection Screen
       setCodCollectOrder(order);
     } else {
-      // Paid Online: directly complete with auto-generated/order OTP
-      const otp = order.riderWorkflow.deliveryOtp || '1234';
+      // Paid Online: require valid order OTP (never fall back to hardcoded demo OTP)
+      const otp = order.riderWorkflow.deliveryOtp;
+      if (!otp || otp.length < 4) {
+        setActionFeedback('इस ऑर्डर का मान्य डिलीवरी OTP उपलब्ध नहीं है। कृपया सुपरवाइज़र से संपर्क करें।');
+        setFeedbackType('error');
+        return;
+      }
       handleVerifyOtpDirect(order, otp);
     }
   };
@@ -1690,7 +1695,11 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
                   <input
                     type="text"
                     maxLength={4}
-                    placeholder={`डिलीवरी OTP (डेमो: ${activeDetailOrder.riderWorkflow.deliveryOtp})`}
+                    placeholder={
+                      isSandboxPreviewHost()
+                        ? `डिलीवरी OTP (प्रीव्यू: ${activeDetailOrder.riderWorkflow.deliveryOtp})`
+                        : 'ग्राहक से 4-अंकों का डिलीवरी OTP दर्ज करें'
+                    }
                     value={otpInput}
                     onChange={(e) => setOtpInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleVerifyOtp(activeDetailOrder)}
@@ -2600,7 +2609,15 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
               {/* Dashly Express Swipe Confirmation Bar */}
               <button
                 type="button"
-                onClick={() => handleVerifyOtpDirect(codCollectOrder, codCollectOrder.riderWorkflow.deliveryOtp || '1234')}
+                onClick={() => {
+                  const realOtp = codCollectOrder.riderWorkflow.deliveryOtp;
+                  if (!realOtp || realOtp.length < 4) {
+                    setActionFeedback('मान्य डिलीवरी OTP उपलब्ध नहीं है। कृपया सुपरवाइज़र से सत्यापन करें।');
+                    setFeedbackType('error');
+                    return;
+                  }
+                  handleVerifyOtpDirect(codCollectOrder, realOtp);
+                }}
                 className="w-full py-4 bg-gradient-to-r from-blue-700 via-indigo-600 to-blue-800 hover:from-blue-800 hover:to-indigo-700 text-white font-black text-sm rounded-2xl flex items-center justify-between px-5 shadow-lg shadow-blue-500/25 transition-all transform active:scale-[0.99] group"
               >
                 <div className="flex items-center gap-2.5">

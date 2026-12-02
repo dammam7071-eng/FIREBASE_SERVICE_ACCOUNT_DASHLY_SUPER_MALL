@@ -21,6 +21,7 @@ import {
 import { StaffAttendanceRecord, StaffUser, User } from '../types';
 import { MallStore } from '../services/store';
 import { useLanguage } from '../services/languageContext';
+import { isSafeRasterImageDataUrl } from '../utils/security';
 
 interface WarehouseAttendanceKioskProps {
   staffUsers: StaffUser[];
@@ -290,7 +291,8 @@ export const WarehouseAttendanceKiosk: React.FC<WarehouseAttendanceKioskProps> =
     ctx.fillText(stamp, size / 2, size - 8);
 
     try {
-      return canvas.toDataURL('image/jpeg', 0.62);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+      return isSafeRasterImageDataUrl(dataUrl, 150000) ? dataUrl : undefined;
     } catch {
       return undefined;
     }

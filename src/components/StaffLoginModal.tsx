@@ -327,7 +327,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] text-red-700">
-                          📱 <code>{admin.phone.replace(/\D/g, '').slice(-10)}</code> · पास: <code>{admin.password}</code> · तीनों शाखाओं का पूर्ण अधिकार
+                          📱 <code>{admin.phone.replace(/\D/g, '').slice(-10)}</code> · 🔒 सुरक्षित लॉगिन · तीनों शाखाओं का पूर्ण अधिकार
                         </div>
                       </div>
                     </div>
@@ -362,7 +362,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
                           {mgr.name.split('(')[0]}
                         </div>
                         <div className="text-[10px] text-slate-600 mt-1 font-mono">
-                          📱 {mgr.phone.replace(/\D/g, '').slice(-10)} · पास: <code>{mgr.password}</code>
+                          📱 {mgr.phone.replace(/\D/g, '').slice(-10)} · 🔒 एन्क्रिप्टेड
                         </div>
                       </div>
                     ))}
@@ -396,7 +396,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
                           {sup.name.split('(')[0]}
                         </div>
                         <div className="text-[10px] text-slate-600 mt-1 font-mono">
-                          📱 {sup.phone.replace(/\D/g, '').slice(-10)} · पास: <code>{sup.password}</code>
+                          📱 {sup.phone.replace(/\D/g, '').slice(-10)} · 🔒 एन्क्रिप्टेड
                         </div>
                       </div>
                     ))}
@@ -430,7 +430,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
                           {wh.name.split('(')[0]}
                         </div>
                         <div className="text-[10px] text-slate-600 mt-1 font-mono">
-                          📱 {wh.phone.replace(/\D/g, '').slice(-10)} · पास: <code>{wh.password}</code>
+                          📱 {wh.phone.replace(/\D/g, '').slice(-10)} · 🔒 एन्क्रिप्टेड
                         </div>
                       </div>
                     ))}
