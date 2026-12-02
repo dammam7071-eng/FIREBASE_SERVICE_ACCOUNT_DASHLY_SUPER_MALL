@@ -157,6 +157,34 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  // SEO robots & canonical URL sync: index public customer storefront, noindex internal portals
+  useEffect(() => {
+    const isPrivatePortal =
+      portalScope === 'staff' ||
+      portalScope === 'rider' ||
+      portalScope === 'vendor' ||
+      portalScope === 'attendance' ||
+      currentMode !== 'customer';
+
+    const robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (robotsMeta) {
+      robotsMeta.content = isPrivatePortal
+        ? 'noindex, nofollow'
+        : 'index, follow, max-image-preview:large';
+    }
+
+    const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (!isPrivatePortal && typeof window !== 'undefined') {
+      const cleanUrl =
+        window.location.hostname.includes('dashlysupermall.com')
+          ? 'https://www.dashlysupermall.com/'
+          : `${window.location.origin}${window.location.pathname}`;
+      if (canonicalLink) canonicalLink.href = cleanUrl;
+      if (ogUrlMeta) ogUrlMeta.content = cleanUrl;
+    }
+  }, [portalScope, currentMode]);
+
   const branchSetting = MallStore.getBranchSetting(storeState.selectedBranchId);
   const activeBranchObj =
     BRANCHES.find((b) => b.id === storeState.selectedBranchId) || BRANCHES[0];

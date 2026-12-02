@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /*?mode=staff
+Disallow: /*?mode=rider
+Disallow: /*?mode=vendor
+Disallow: /*?mode=attendance
+Disallow: /*&mode=staff
+Disallow: /*&mode=rider
+Disallow: /*&mode=vendor
+Disallow: /*&mode=attendance
+
+Sitemap: https://www.dashlysupermall.com/sitemap.xml
