@@ -52,10 +52,15 @@ import {
   Check,
   Camera,
   Store,
+  Mail,
 } from 'lucide-react';
 import { User, Product, Order, StaffUser, StaffRole, STAFF_ROLE_OPTIONS, CyberThreatLog, isOrderReturnedOrCancelled } from '../types';
 import { MallStore, BRANCHES } from '../services/store';
-import { FirebaseSyncService, CloudSessionState } from '../services/firebaseSync';
+import {
+  FirebaseSyncService,
+  CloudSessionState,
+  isValidCloudStaffEmail,
+} from '../services/firebaseSync';
 import { isHashedCredential } from '../utils/security';
 import {
   DashlyWarehouseStockRegister,
@@ -225,6 +230,9 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
   const [resetModalStaff, setResetModalStaff] = useState<StaffUser | null>(null);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
   const [showPasswordMap, setShowPasswordMap] = useState<Record<string, boolean>>({});
+  const [cloudEmailModalStaff, setCloudEmailModalStaff] = useState<StaffUser | null>(null);
+  const [cloudEmailInput, setCloudEmailInput] = useState('');
+  const [cloudEmailError, setCloudEmailError] = useState<string | null>(null);
 
   // Add staff form state (Future-proof multi-role + custom role + login/non-login support)
   const [newStaffName, setNewStaffName] = useState('');
@@ -881,7 +889,24 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
       setFeedbackMsg('स्टाफ की स्थिति (सक्रिय/अवरुद्ध) अपडेट कर दी गई!');
       setTimeout(() => setFeedbackMsg(null), 4000);
     } else {
-      alert(res.error || 'त्रुटि');
+      setFeedbackMsg(res.error || 'त्रुटि');
+    }
+  };
+
+  const handleSaveCloudEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cloudEmailModalStaff) return;
+    setCloudEmailError(null);
+    const res = MallStore.updateStaffCloudEmail(cloudEmailModalStaff.userId, cloudEmailInput);
+    if (res.success && res.staff) {
+      setFeedbackMsg(
+        `☁️ "${res.staff.name}" का क्लाउड Gmail (${res.staff.email}) जुड़ गया! अब वे किसी भी मोबाइल या लैपटॉप से Google लॉगिन करके लाइव स्टॉक व ऑर्डर अपडेट कर सकते हैं।`
+      );
+      setCloudEmailModalStaff(null);
+      setCloudEmailInput('');
+      setTimeout(() => setFeedbackMsg(null), 7000);
+    } else {
+      setCloudEmailError(res.error || 'Gmail जोड़ने में त्रुटि हुई।');
     }
   };
 
@@ -2007,6 +2032,8 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold inline-block ${
                             staff.role === 'MasterAdmin'
                               ? 'bg-red-100 text-red-900 border border-red-200'
+                              : staff.role === 'GeneralManager'
+                              ? 'bg-purple-100 text-purple-900 border border-purple-200'
                               : staff.role === 'BranchManager'
                               ? 'bg-indigo-100 text-indigo-900 border border-indigo-200'
                               : staff.role === 'BranchSupervisor'
@@ -2038,12 +2065,23 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
 
                       <td className="px-4 py-3 text-slate-600">
                         {hasLoginAccess ? (
-                          <div className="space-y-0.5">
+                          <div className="space-y-1">
                             <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 font-mono font-extrabold text-xs">
                               <Phone className="w-3 h-3 text-emerald-600" />
                               <span>{loginPhone10}</span>
                             </div>
-                            <div className="text-[10px] text-slate-400">{staff.email}</div>
+                            {isValidCloudStaffEmail(staff.email) ? (
+                              <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-bold">
+                                <Cloud className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span className="truncate max-w-[180px]" title={staff.email}>
+                                  {staff.email}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-amber-700 font-semibold">
+                                ⚠️ मल्टी-डिवाइस Gmail नहीं जुड़ा
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div>
@@ -2138,6 +2176,31 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                                   <span>कॉपी ID</span>
                                 </>
                               )}
+                            </button>
+                          )}
+
+                          {/* Link / Update Gmail for Multi-Device Cloud Sync */}
+                          {hasLoginAccess && staff.role !== 'MasterAdmin' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCloudEmailModalStaff(staff);
+                                setCloudEmailInput(
+                                  isValidCloudStaffEmail(staff.email) ? staff.email : ''
+                                );
+                                setCloudEmailError(null);
+                              }}
+                              className={`px-2 py-1 rounded-lg border font-bold text-[11px] transition-colors flex items-center gap-1 shadow-2xs cursor-pointer ${
+                                isValidCloudStaffEmail(staff.email)
+                                  ? 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700'
+                              }`}
+                              title="किसी भी मोबाइल/लैपटॉप से लाइव क्लाउड अपडेट के लिए Gmail लिंक करें"
+                            >
+                              <Mail className="w-3 h-3" />
+                              <span>
+                                {isValidCloudStaffEmail(staff.email) ? 'Gmail बदलें' : 'Gmail लिंक'}
+                              </span>
                             </button>
                           )}
 
@@ -3593,6 +3656,11 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                   onChange={(e) => {
                     const selected = e.target.value as Exclude<StaffRole, 'MasterAdmin'>;
                     setNewStaffRole(selected);
+                    if (selected === 'GeneralManager') {
+                      setNewStaffBranch('ALL');
+                    } else if (newStaffBranch === 'ALL') {
+                      setNewStaffBranch('Banswara');
+                    }
                     const meta = STAFF_ROLE_OPTIONS.find((r) => r.value === selected);
                     if (meta) setRequiresPortalLogin(meta.defaultRequiresLogin);
                   }}
@@ -3608,17 +3676,23 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">नियुक्त शाखा (Branch Hub) *</label>
-                <select
-                  value={newStaffBranch}
-                  onChange={(e) => setNewStaffBranch(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 cursor-pointer"
-                >
-                  {BRANCHES.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                {newStaffRole === 'GeneralManager' ? (
+                  <div className="w-full px-3 py-2 border border-purple-300 bg-purple-50 text-purple-900 font-bold rounded-xl">
+                    🏅 तीनों शाखाएं (Banswara · Sagwara · Dungarpur)
+                  </div>
+                ) : (
+                  <select
+                    value={newStaffBranch}
+                    onChange={(e) => setNewStaffBranch(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 cursor-pointer"
+                  >
+                    {BRANCHES.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 
@@ -3716,17 +3790,20 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                   className="w-full px-3 py-2 border border-blue-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 font-mono font-bold"
                 />
 
-                <div>
-                  <label className="block font-semibold text-slate-500 mb-1 text-[11px]">
-                    ईमेल (वैकल्पिक — भरना ज़रूरी नहीं है)
+                <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl">
+                  <label className="block font-bold text-emerald-950 mb-1 text-[11px]">
+                    ☁️ Google / Gmail ID (किसी भी मोबाइल या लैपटॉप से लाइव क्लाउड अपडेट के लिए)
                   </label>
                   <input
                     type="email"
-                    placeholder="खाली छोड़ सकते हैं — लॉगिन सीधे मोबाइल नंबर से होगा"
+                    placeholder="जैसे: divyansh.luhar@gmail.com (डालते ही किसी भी फोन/लैपटॉप से लाइव अपडेट)"
                     value={newStaffEmail}
                     onChange={(e) => setNewStaffEmail(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 bg-white/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 text-xs"
+                    className="w-full px-3 py-1.5 border border-emerald-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-700 text-xs"
                   />
+                  <p className="text-[10px] text-emerald-800 mt-1">
+                    इस Gmail को जोड़ने पर स्टाफ किसी भी मोबाइल या कंप्यूटर पर "Google से क्लाउड लॉगिन" करके स्टॉक, ऑर्डर व सेटिंग्स लाइव अपडेट कर पाएंगे।
+                  </p>
                 </div>
               </div>
             )}
@@ -4106,6 +4183,78 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
                   className="px-4 py-2 bg-red-900 hover:bg-red-800 text-white font-bold rounded-xl transition-colors shadow-2xs"
                 >
                   पासवर्ड रीसेट करें (Save Override)
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Device Gmail Cloud Link Modal */}
+      {cloudEmailModalStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-900 font-black text-base">
+                <Cloud className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span>☁️ किसी भी मोबाइल / लैपटॉप से लाइव सिंक हेतु Gmail लिंक करें</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCloudEmailModalStaff(null)}
+                className="text-slate-400 hover:text-slate-700 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs space-y-1">
+              <div className="font-bold text-emerald-950">स्टाफ: {cloudEmailModalStaff.name}</div>
+              <div className="text-emerald-800">
+                पद: <strong>{cloudEmailModalStaff.role}</strong> · शाखा:{' '}
+                <strong>{cloudEmailModalStaff.branchId === 'ALL' ? 'तीनों शाखाएं' : cloudEmailModalStaff.branchId}</strong>
+              </div>
+            </div>
+
+            {cloudEmailError && (
+              <div className="p-2.5 bg-red-50 border border-red-200 text-red-900 rounded-xl text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{cloudEmailError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCloudEmail} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  स्टाफ का Google / Gmail पता दर्ज करें *
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  placeholder="जैसे: divyansh.luhar@gmail.com"
+                  value={cloudEmailInput}
+                  onChange={(e) => setCloudEmailInput(e.target.value)}
+                  className="w-full px-3 py-2 border-2 border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono text-sm"
+                />
+                <span className="text-[11px] text-slate-500 mt-1.5 block">
+                  सेव करते ही ये स्टाफ अपने किसी भी मोबाइल या दूसरे लैपटॉप में जाकर <strong>"Google से क्लाउड लॉगिन करें"</strong> बटन दबाएंगे और हर अपडेट तुरंत लाइव सिंक हो जाएगा।
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCloudEmailModalStaff(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors"
+                >
+                  रद्द करें
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition-colors shadow-2xs cursor-pointer"
+                >
+                  ☁️ क्लाउड Gmail सेव करें
                 </button>
               </div>
             </form>

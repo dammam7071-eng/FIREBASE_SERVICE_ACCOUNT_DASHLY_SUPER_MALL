@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldAlert,
   Building2,
@@ -32,6 +32,8 @@ import {
   Plus,
   Phone,
   Camera,
+  Cloud,
+  Mail,
 } from 'lucide-react';
 import {
   User,
@@ -46,6 +48,11 @@ import {
   CodHandoverRequest,
 } from '../types';
 import { MallStore, BRANCHES } from '../services/store';
+import {
+  FirebaseSyncService,
+  CloudSessionState,
+  isValidCloudStaffEmail,
+} from '../services/firebaseSync';
 import { DeliveryTimer } from './DeliveryTimer';
 import {
   DashlyWarehouseStockRegister,
@@ -102,15 +109,26 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     | 'inter_hub'
   >('financials');
   const [cronFeedback, setCronFeedback] = useState<string | null>(null);
+  const [cloudSession, setCloudSession] = useState<CloudSessionState>(() =>
+    FirebaseSyncService.getSession()
+  );
 
-  // Branch Staff Creation & Management State (Branch Manager creates Supervisor, Warehouse, Cashier, Packing, Guard, Custom etc. for own branch)
+  useEffect(() => {
+    return FirebaseSyncService.subscribeSession(setCloudSession);
+  }, []);
+
+  const isGlobalManagerActor =
+    currentStaffUser?.role === 'GeneralManager' || currentStaffUser?.role === 'MasterAdmin';
+
+  // Branch Staff Creation & Management State
   const MANAGER_CREATABLE_ROLES = STAFF_ROLE_OPTIONS.filter(
-    (opt) => opt.value !== 'BranchManager'
+    (opt) => opt.value !== 'GeneralManager' && (isGlobalManagerActor || opt.value !== 'BranchManager')
   );
   const [branchStaffName, setBranchStaffName] = useState('');
   const [branchStaffPhone, setBranchStaffPhone] = useState('');
+  const [branchStaffEmail, setBranchStaffEmail] = useState('');
   const [branchStaffRole, setBranchStaffRole] =
-    useState<Exclude<StaffRole, 'MasterAdmin' | 'BranchManager'>>('BranchSupervisor');
+    useState<Exclude<StaffRole, 'MasterAdmin' | 'GeneralManager'>>('BranchSupervisor');
   const [branchStaffCustomRole, setBranchStaffCustomRole] = useState('');
   const [branchStaffShift, setBranchStaffShift] = useState('08:00 AM - 08:00 PM (Day)');
   const [branchStaffRequiresLogin, setBranchStaffRequiresLogin] = useState(true);
@@ -120,6 +138,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [copiedBranchStaffId, setCopiedBranchStaffId] = useState<string | null>(null);
   const [branchResetTarget, setBranchResetTarget] = useState<StaffUser | null>(null);
   const [branchResetNewPass, setBranchResetNewPass] = useState('');
+  const [branchEmailTarget, setBranchEmailTarget] = useState<StaffUser | null>(null);
+  const [branchEmailInput, setBranchEmailInput] = useState('');
 
   const branchStaffMembers = MallStore.getState().staffUsers.filter(
     (s) => s.branchId === effectiveBranch && s.role !== 'MasterAdmin'
@@ -145,6 +165,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     const oneTimePlainPass = branchStaffPassword.trim();
     const res = MallStore.masterAdminCreateStaff({
       name: branchStaffName.trim(),
+      email: branchStaffRequiresLogin ? branchStaffEmail.trim() : '',
       phone: digits10,
       password: branchStaffRequiresLogin ? oneTimePlainPass : '',
       role: branchStaffRole,
@@ -152,7 +173,12 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       requiresPortalLogin: branchStaffRequiresLogin,
       shiftTiming: branchStaffShift,
       addedBy: currentStaffUser?.name || `ब्रांच मैनेजर (${effectiveBranch})`,
-      createdByRole: 'BranchManager',
+      createdByRole:
+        currentStaffUser?.role === 'GeneralManager'
+          ? 'GeneralManager'
+          : currentStaffUser?.role === 'MasterAdmin'
+          ? 'MasterAdmin'
+          : 'BranchManager',
       branchId: effectiveBranch,
     });
 
@@ -164,11 +190,35 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       );
       setBranchStaffName('');
       setBranchStaffPhone('');
+      setBranchStaffEmail('');
       setBranchStaffPassword('');
       setBranchStaffCustomRole('');
       setTimeout(() => setCronFeedback(null), 7000);
     } else {
       setBranchStaffError(res.error || 'स्टाफ ID बनाने में त्रुटि हुई।');
+    }
+  };
+
+  const handleBranchStaffSaveCloudEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!branchEmailTarget) return;
+    setBranchStaffError(null);
+    const res = MallStore.updateStaffCloudEmail(
+      branchEmailTarget.userId,
+      branchEmailInput,
+      currentStaffUser
+        ? { role: currentStaffUser.role, branchId: effectiveBranch }
+        : { role: 'BranchManager', branchId: effectiveBranch }
+    );
+    if (res.success && res.staff) {
+      setCronFeedback(
+        `☁️ ${res.staff.name} का क्लाउड Gmail (${res.staff.email}) जुड़ गया! अब वे किसी भी मोबाइल या लैपटॉप से Google लॉगिन करके लाइव अपडेट कर पाएंगे।`
+      );
+      setBranchEmailTarget(null);
+      setBranchEmailInput('');
+      setTimeout(() => setCronFeedback(null), 6000);
+    } else {
+      setBranchStaffError(res.error || 'Gmail जोड़ने में त्रुटि हुई।');
     }
   };
 
@@ -500,18 +550,50 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
             <Building2 className="w-4 h-4" />
-            <span>Branch Manager Terminal · {effectiveBranch} Hub</span>
+            <span>
+              {currentStaffUser?.role === 'GeneralManager'
+                ? `General Manager Terminal · ${effectiveBranch} Hub (All 3 Hubs)`
+                : `Branch Manager Terminal · ${effectiveBranch} Hub`}
+            </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            ब्रांच मैनेजर पोर्टल (Branch Manager Portal)
+            {currentStaffUser?.role === 'GeneralManager'
+              ? '🏅 जनरल मैनेजर पोर्टल (General Manager Portal)'
+              : 'ब्रांच मैनेजर पोर्टल (Branch Manager Portal)'}
           </h1>
           <p className="text-xs text-slate-400">
-            शाखा प्रबंधक: <strong className="text-white">{branchManagerUser ? branchManagerUser.name : 'राजेश शर्मा'}</strong> · क्षेत्र: <strong className="text-emerald-400">{effectiveBranch}</strong> · कानूनी क्षेत्राधिकार: गाढ़ी कोर्ट (Gadhi Court)
+            प्रबंधक: <strong className="text-white">{currentStaffUser?.name || (branchManagerUser ? branchManagerUser.name : 'ब्रांच मैनेजर')}</strong> · क्षेत्र: <strong className="text-emerald-400">{effectiveBranch}</strong> · कानूनी क्षेत्राधिकार: गाढ़ी कोर्ट (Gadhi Court)
           </p>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          {cloudSession.isAuthorizedCloudStaff ? (
+            <div className="px-3 py-2 rounded-xl bg-emerald-900/70 border border-emerald-500/60 text-emerald-200 text-xs font-bold flex items-center gap-1.5">
+              <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>🟢 लाइव क्लाउड सिंक चालू ({cloudSession.email})</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                const r = await FirebaseSyncService.signInWithGooglePopup();
+                if (r.success) {
+                  const access = await FirebaseSyncService.resolveActiveCloudStaffAccess();
+                  if (access) {
+                    setCronFeedback(`☁️ मल्टी-डिवाइस क्लाउड सिंक चालू हो गया (${access.email})! अब हर स्टॉक/ऑर्डर अपडेट तुरंत लाइव सिंक होगा।`);
+                  } else {
+                    setCronFeedback('⚠️ यह Gmail अभी स्टाफ खाते से लिंक नहीं है — कृपया मास्टर एडमिन से अपना Gmail लिंक करवाएं।');
+                  }
+                  setTimeout(() => setCronFeedback(null), 6000);
+                }
+              }}
+              className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs rounded-xl flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            >
+              <Cloud className="w-4 h-4" />
+              <span>☁️ Google क्लाउड सिंक चालू करें</span>
+            </button>
+          )}
           {onOpenLoginModal && (
             <button
               type="button"
@@ -2011,7 +2093,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                     <select
                       value={branchStaffRole}
                       onChange={(e) => {
-                        const selected = e.target.value as Exclude<StaffRole, 'MasterAdmin' | 'BranchManager'>;
+                        const selected = e.target.value as Exclude<StaffRole, 'MasterAdmin' | 'GeneralManager'>;
                         setBranchStaffRole(selected);
                         const meta = MANAGER_CREATABLE_ROLES.find((r) => r.value === selected);
                         if (meta) setBranchStaffRequiresLogin(meta.defaultRequiresLogin);
@@ -2106,11 +2188,23 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                     <input
                       type="text"
                       required
-                      placeholder="कोई भी पासवर्ड लिखें (कम से कम 4 अक्षर, जैसे: mukesh123)"
+                      placeholder="कोई भी पासवर्ड लिखें (कम से कम 6 अक्षर, जैसे: mukesh123)"
                       value={branchStaffPassword}
                       onChange={(e) => setBranchStaffPassword(e.target.value)}
                       className="w-full px-3 py-2 border border-indigo-300 bg-white rounded-xl font-mono font-bold focus:outline-none focus:ring-2 focus:ring-indigo-700"
                     />
+                    <div className="pt-1">
+                      <label className="block font-bold text-emerald-950 mb-1 text-[11px]">
+                        ☁️ Google / Gmail ID (किसी भी मोबाइल या लैपटॉप से लाइव सिंक के लिए)
+                      </label>
+                      <input
+                        type="email"
+                        placeholder="जैसे: supervisor.name@gmail.com"
+                        value={branchStaffEmail}
+                        onChange={(e) => setBranchStaffEmail(e.target.value)}
+                        className="w-full px-3 py-1.5 border border-emerald-300 bg-white rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -2157,7 +2251,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                           : roleMeta?.labelHi.split('(')[0].trim() || staff.role;
                       const loginPhone10 = staff.phone.replace(/\D/g, '').slice(-10) || staff.phone;
                       const hasLogin = staff.requiresPortalLogin !== false && staff.password !== 'NO_LOGIN';
-                      const canManageThisStaff = staff.role !== 'BranchManager';
+                      const canManageThisStaff =
+                        isGlobalManagerActor ||
+                        (staff.role !== 'BranchManager' && staff.role !== 'GeneralManager');
                       const isPassVisible = showBranchStaffPassMap[staff.userId] || false;
 
                       return (
@@ -2174,10 +2270,25 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                           </td>
 
                           <td className="px-4 py-3">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 font-mono font-extrabold">
-                              <Phone className="w-3 h-3 text-emerald-600" />
-                              <span>{loginPhone10}</span>
-                            </span>
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 font-mono font-extrabold">
+                                <Phone className="w-3 h-3 text-emerald-600" />
+                                <span>{loginPhone10}</span>
+                              </span>
+                              {hasLogin &&
+                                (isValidCloudStaffEmail(staff.email) ? (
+                                  <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-bold">
+                                    <Cloud className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <span className="truncate max-w-[160px]" title={staff.email}>
+                                      {staff.email}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="text-[10px] text-amber-700 font-semibold">
+                                    ⚠️ क्लाउड Gmail नहीं जुड़ा
+                                  </div>
+                                ))}
+                            </div>
                           </td>
 
                           <td className="px-4 py-3">
@@ -2264,6 +2375,28 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setBranchEmailTarget(staff);
+                                    setBranchEmailInput(
+                                      isValidCloudStaffEmail(staff.email) ? staff.email : ''
+                                    );
+                                    setBranchStaffError(null);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg border font-bold text-[10px] flex items-center gap-1 cursor-pointer ${
+                                    isValidCloudStaffEmail(staff.email)
+                                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700'
+                                  }`}
+                                  title="किसी भी मोबाइल/लैपटॉप से लाइव अपडेट हेतु Gmail लिंक करें"
+                                >
+                                  <Mail className="w-3 h-3" />
+                                  <span>{isValidCloudStaffEmail(staff.email) ? 'Gmail' : 'Gmail लिंक'}</span>
+                                </button>
+                              )}
+
+                              {canManageThisStaff && hasLogin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
                                     setBranchResetTarget(staff);
                                     setBranchResetNewPass('');
                                   }}
@@ -2304,6 +2437,61 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </div>
           </div>
 
+          {/* Branch Staff Gmail Cloud Link Modal */}
+          {branchEmailTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+              <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-extrabold text-sm text-emerald-950 flex items-center gap-1.5">
+                    <Cloud className="w-4 h-4 text-emerald-600" />
+                    <span>☁️ क्लाउड Gmail लिंक: {branchEmailTarget.name}</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setBranchEmailTarget(null)}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <form onSubmit={handleBranchStaffSaveCloudEmail} className="space-y-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      स्टाफ का Google / Gmail पता *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      autoFocus
+                      placeholder="जैसे: staff.name@gmail.com"
+                      value={branchEmailInput}
+                      onChange={(e) => setBranchEmailInput(e.target.value)}
+                      className="w-full px-3 py-2 border-2 border-emerald-300 rounded-xl font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      जुड़ते ही स्टाफ किसी भी मोबाइल या लैपटॉप पर "Google से क्लाउड लॉगिन" करके लाइव अपडेट कर सकेंगे।
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBranchEmailTarget(null)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                    >
+                      रद्द करें
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+                    >
+                      ☁️ Gmail सेव करें
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
           {/* Branch Manager Staff Password Reset Modal */}
           {branchResetTarget && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -2327,8 +2515,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                     <input
                       type="text"
                       required
-                      minLength={4}
-                      placeholder="नया पासवर्ड लिखें (कम से कम 4 अक्षर)"
+                      minLength={6}
+                      placeholder="नया पासवर्ड लिखें (कम से कम 6 अक्षर)"
                       value={branchResetNewPass}
                       onChange={(e) => setBranchResetNewPass(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold focus:outline-none focus:ring-2 focus:ring-indigo-700"

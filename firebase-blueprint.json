@@ -645,6 +645,68 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StaffCloudAccess": {
+      "title": "StaffCloudAccess",
+      "description": "Verified Google email authorization directory granting Master Admin, General Manager, Branch Manager, Supervisor, Warehouse, and Cashier staff real-time multi-device Firestore sync.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "staffUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "MasterAdmin",
+            "GeneralManager",
+            "BranchManager",
+            "BranchSupervisor",
+            "WarehouseStaff",
+            "CashierAccountant"
+          ]
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur", "ALL"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "blocked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "staffUserId",
+        "name",
+        "role",
+        "branchId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -666,11 +728,11 @@
     },
     "/customer_profiles/{userId}": {
       "schema": { "$ref": "#/entities/CustomerCloudProfile" },
-      "description": "Customer PII and Return Wallet balance strictly scoped to authenticated owner or Master Admin."
+      "description": "Customer PII and Return Wallet balance strictly scoped to authenticated owner, Master Admin, or General Manager."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/CloudOrder" },
-      "description": "Customer orders isolated to order ownerUid and Master Admin."
+      "description": "Customer orders isolated to order ownerUid and authorized branch/global staff."
     },
     "/self_returns/{returnId}": {
       "schema": { "$ref": "#/entities/CloudSelfReturn" },
@@ -678,11 +740,15 @@
     },
     "/staff_roster/{staffId}": {
       "schema": { "$ref": "#/entities/CloudStaffAccount" },
-      "description": "Private staff login accounts strictly restricted to Master Admin."
+      "description": "Private staff login accounts scoped to Master Admin, General Manager, and Branch Managers for their branch."
     },
     "/attendance_logs/{attendanceId}": {
       "schema": { "$ref": "#/entities/CloudAttendanceLog" },
-      "description": "Private daily warehouse staff check-in/check-out records strictly restricted to Master Admin."
+      "description": "Daily warehouse staff check-in/check-out records synced across authorized branch staff devices."
+    },
+    "/staff_cloud_access/{staffEmail}": {
+      "schema": { "$ref": "#/entities/StaffCloudAccess" },
+      "description": "Zero-trust Google email RBAC directory enabling authorized staff to sync from any mobile or laptop."
     }
   }
 }

@@ -40,7 +40,16 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   const isSandbox = isSandboxPreviewHost();
   const staffList = isSandbox ? MallStore.getState().staffUsers : [];
 
-  const handleGoogleMasterAdminLogin = async () => {
+  const mapRoleToPortal = (role: StaffUser['role']): PortalMode => {
+    if (role === 'MasterAdmin') return 'master_admin';
+    if (role === 'GeneralManager' || role === 'BranchManager' || role === 'CashierAccountant') {
+      return 'branch_manager';
+    }
+    if (role === 'WarehouseStaff') return 'warehouse';
+    return 'branch_supervisor';
+  };
+
+  const handleGoogleCloudStaffLogin = async () => {
     setError(null);
     setSuccessMsg(null);
     setIsGoogleLoading(true);
@@ -50,33 +59,39 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
         const rawErr = cloudRes.error || '';
         if (rawErr.includes('unauthorized-domain')) {
           setError(
-            'Google लॉगिन के लिए यह डोमेन अभी Firebase Auth में जुड़ना बाकी है — कृपया नीचे अपने Email व Password से लॉगिन करें।'
+            'Google लॉगिन के लिए यह डोमेन अभी Firebase Auth में जुड़ना बाकी है — कृपया नीचे अपने मोबाइल नंबर व पासवर्ड से लॉगिन करें।'
           );
         } else {
-          setError('Google लॉगिन पूरा नहीं हो सका। कृपया पुनः प्रयास करें या Email/Password उपयोग करें।');
+          setError('Google लॉगिन पूरा नहीं हो सका। कृपया पुनः प्रयास करें या मोबाइल नंबर/पासवर्ड उपयोग करें।');
         }
         setIsGoogleLoading(false);
         return;
       }
 
-      const session = FirebaseSyncService.getSession();
-      if (!session.email || !session.emailVerified) {
-        setError('कृपया वेरिफाइड Google अकाउंट से लॉगिन करें।');
+      const access = await FirebaseSyncService.resolveActiveCloudStaffAccess();
+      if (!access) {
+        await FirebaseSyncService.signOutFromCloud();
+        setError(
+          'यह Google / Gmail अकाउंट अभी किसी अधिकृत स्टाफ खाते से लिंक नहीं है। कृपया मास्टर एडमिन या ब्रांच मैनेजर से पहले स्टाफ सूची में अपना Gmail लिंक करवाएं।'
+        );
         setIsGoogleLoading(false);
         return;
       }
 
-      const adminRes = MallStore.loginMasterAdminViaVerifiedGoogle(session.email);
-      if (adminRes.success && adminRes.staff) {
-        setSuccessMsg(`Google सत्यापित लॉगिन सफल: ${adminRes.staff.name}`);
+      const loginRes = MallStore.loginStaffViaVerifiedCloudAccess(access);
+      if (loginRes.success && loginRes.staff) {
+        const targetMode = mapRoleToPortal(loginRes.staff.role);
+        setSuccessMsg(
+          `☁️ क्लाउड सत्यापित लॉगिन सफल: ${loginRes.staff.name} (${loginRes.staff.role} · लाइव मल्टी-डिवाइस सिंक चालू)`
+        );
         setTimeout(() => {
-          onLoginSuccess(adminRes.staff!, 'master_admin');
+          onLoginSuccess(loginRes.staff!, targetMode);
           onClose();
           setSuccessMsg(null);
         }, 450);
       } else {
         await FirebaseSyncService.signOutFromCloud();
-        setError(adminRes.error || 'यह Google अकाउंट Master Admin के लिए अधिकृत नहीं है।');
+        setError(loginRes.error || 'यह Google अकाउंट अधिकृत नहीं है।');
       }
     } finally {
       setIsGoogleLoading(false);
@@ -89,14 +104,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
     const res = MallStore.loginStaff(email, password);
     if (res.success && res.staff) {
       setSuccessMsg(`सफलतापूर्वक लॉगिन: ${res.staff.name}`);
-      const targetMode: PortalMode =
-        res.staff.role === 'MasterAdmin'
-          ? 'master_admin'
-          : res.staff.role === 'BranchManager' || res.staff.role === 'CashierAccountant'
-          ? 'branch_manager'
-          : res.staff.role === 'WarehouseStaff'
-          ? 'warehouse'
-          : 'branch_supervisor';
+      const targetMode = mapRoleToPortal(res.staff.role);
       setTimeout(() => {
         onLoginSuccess(res.staff!, targetMode);
         onClose();
@@ -110,14 +118,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   const handleQuickLogin = (staff: StaffUser) => {
     setError(null);
     MallStore.setCurrentStaff(staff);
-    const targetMode: PortalMode =
-      staff.role === 'MasterAdmin'
-        ? 'master_admin'
-        : staff.role === 'BranchManager' || staff.role === 'CashierAccountant'
-        ? 'branch_manager'
-        : staff.role === 'WarehouseStaff'
-        ? 'warehouse'
-        : 'branch_supervisor';
+    const targetMode = mapRoleToPortal(staff.role);
     setSuccessMsg(`त्वरित लॉगिन: ${staff.name} (${staff.role})`);
     setTimeout(() => {
       onLoginSuccess(staff, targetMode);
@@ -170,6 +171,8 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
                 <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shrink-0">
                   {currentStaffUser.role === 'MasterAdmin'
                     ? '👑'
+                    : currentStaffUser.role === 'GeneralManager'
+                    ? '🏅'
                     : currentStaffUser.role === 'BranchManager'
                     ? '👔'
                     : currentStaffUser.role === 'WarehouseStaff'
@@ -214,24 +217,24 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
             </div>
           )}
 
-          {/* Verified Google Master Admin Sign-In */}
+          {/* Verified Google Multi-Device Cloud Staff Sign-In */}
           <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-50 to-amber-50 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Master Admin सुरक्षित Google लॉगिन</span>
+                <span>☁️ किसी भी मोबाइल / लैपटॉप से Google क्लाउड स्टाफ लॉगिन</span>
               </div>
               <p className="text-[11px] text-slate-600">
-                केवल अधिकृत Master Admin Google अकाउंट से 2-लेयर वेरिफाइड प्रवेश।
+                मास्टर एडमिन, जनरल मैनेजर, ब्रांच मैनेजर, सुपरवाइजर व वेयरहाउस स्टाफ — अपने लिंक किए Gmail से लॉगिन करें और कहीं से भी लाइव स्टॉक व ऑर्डर अपडेट करें।
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void handleGoogleMasterAdminLogin()}
+              onClick={() => void handleGoogleCloudStaffLogin()}
               disabled={isGoogleLoading}
-              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-xs transition-colors whitespace-nowrap disabled:opacity-60"
+              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-xs transition-colors whitespace-nowrap disabled:opacity-60 cursor-pointer"
             >
-              {isGoogleLoading ? 'सत्यापन हो रहा है...' : 'Google से Master Admin लॉगिन'}
+              {isGoogleLoading ? 'क्लाउड सत्यापन हो रहा है...' : 'Google से क्लाउड लॉगिन करें'}
             </button>
           </div>
 

@@ -81,8 +81,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Zone 3: Branch Selector & Primary Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Strict Rule: ONLY Master Admin can switch branch hubs! All other portals (vendor, rider, manager, supervisor, warehouse) are locked to their authorized branch */}
-          {currentMode === 'master_admin' ? (
+          {/* Master Admin & General Manager can switch branch hubs; branch staff remain locked to their assigned hub */}
+          {currentMode === 'master_admin' || currentStaffUser?.role === 'GeneralManager' ? (
             <div className="flex items-center gap-1.5 bg-red-950 border border-red-800 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 shadow-sm">
               <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <select

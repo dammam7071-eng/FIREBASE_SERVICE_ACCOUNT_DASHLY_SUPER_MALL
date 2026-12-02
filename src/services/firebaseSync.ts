@@ -48,6 +48,23 @@ import {
   isNonLoginMarker,
 } from '../utils/security';
 
+export type CloudStaffRole =
+  | 'MasterAdmin'
+  | 'GeneralManager'
+  | 'BranchManager'
+  | 'BranchSupervisor'
+  | 'WarehouseStaff'
+  | 'CashierAccountant';
+
+export interface CloudStaffAccessInfo {
+  email: string;
+  staffUserId: string;
+  name: string;
+  role: CloudStaffRole;
+  branchId: 'Banswara' | 'Sagwara' | 'Dungarpur' | 'ALL';
+  status: 'active' | 'blocked';
+}
+
 export interface CloudSessionState {
   authReady: boolean;
   uid: string | null;
@@ -55,6 +72,8 @@ export interface CloudSessionState {
   displayName: string | null;
   emailVerified: boolean;
   isMasterAdmin: boolean;
+  isAuthorizedCloudStaff: boolean;
+  cloudStaffAccess: CloudStaffAccessInfo | null;
   isSyncing: boolean;
   lastSyncedAt: string | null;
   cloudError: string | null;
@@ -75,6 +94,7 @@ export interface CloudPullHandlers {
   onCloudSelfReturns: (returns: CloudSyncedSelfReturnPatch[]) => void;
   onCloudStaffRoster?: (staff: StaffUser[]) => void;
   onCloudAttendanceLogs?: (logs: StaffAttendanceRecord[]) => void;
+  onCloudStaffAccessResolved?: (access: CloudStaffAccessInfo | null) => void;
 }
 
 export interface CloudSyncedOrderPatch {
@@ -146,6 +166,31 @@ const sanitizePhone = (phone: string): string => {
   return cleaned.length >= 4 ? cleaned : '+91-9000000000';
 };
 
+const CLOUD_ELIGIBLE_ROLES: ReadonlySet<CloudStaffRole> = new Set([
+  'MasterAdmin',
+  'GeneralManager',
+  'BranchManager',
+  'BranchSupervisor',
+  'WarehouseStaff',
+  'CashierAccountant',
+]);
+
+export function isValidCloudStaffEmail(email: string | undefined): boolean {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!clean || clean.length < 5 || clean.length > 160) return false;
+  if (clean.endsWith('@dashly.in')) return false;
+  return /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(clean);
+}
+
+function isCloudEligibleRole(role: string): role is CloudStaffRole {
+  return CLOUD_ELIGIBLE_ROLES.has(role as CloudStaffRole);
+}
+
+function sanitizeCloudBranchId(branchId: string): 'Banswara' | 'Sagwara' | 'Dungarpur' | 'ALL' {
+  if (branchId === 'ALL') return 'ALL';
+  return sanitizeBranchId(branchId);
+}
+
 let currentSession: CloudSessionState = {
   authReady: false,
   uid: null,
@@ -153,6 +198,8 @@ let currentSession: CloudSessionState = {
   displayName: null,
   emailVerified: false,
   isMasterAdmin: false,
+  isAuthorizedCloudStaff: false,
+  cloudStaffAccess: null,
   isSyncing: false,
   lastSyncedAt: null,
   cloudError: null,
@@ -162,6 +209,120 @@ let currentSession: CloudSessionState = {
   cloudOrderCount: 0,
   cloudCustomerCount: 0,
 };
+
+function isGlobalCloudManager(): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (currentSession.isMasterAdmin) return true;
+  const access = currentSession.cloudStaffAccess;
+  return Boolean(
+    access &&
+      access.status === 'active' &&
+      (access.role === 'MasterAdmin' || access.role === 'GeneralManager') &&
+      access.branchId === 'ALL'
+  );
+}
+
+function canEditCloudCatalog(): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (isGlobalCloudManager()) return true;
+  const access = currentSession.cloudStaffAccess;
+  return Boolean(
+    access &&
+      access.status === 'active' &&
+      (access.role === 'BranchManager' ||
+        access.role === 'WarehouseStaff' ||
+        access.role === 'BranchSupervisor')
+  );
+}
+
+function canManageCloudBranchOps(targetBranchId: string): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (isGlobalCloudManager()) return true;
+  const access = currentSession.cloudStaffAccess;
+  if (!access || access.status !== 'active') return false;
+  const allowedOpsRole =
+    access.role === 'BranchManager' ||
+    access.role === 'BranchSupervisor' ||
+    access.role === 'WarehouseStaff' ||
+    access.role === 'CashierAccountant';
+  return allowedOpsRole && (access.branchId === 'ALL' || access.branchId === targetBranchId);
+}
+
+function canManageCloudStaffRecord(targetRole: string, targetBranchId: string): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (currentSession.isMasterAdmin) return true;
+  if (isGlobalCloudManager()) return targetRole !== 'MasterAdmin';
+  const access = currentSession.cloudStaffAccess;
+  if (!access || access.status !== 'active') return false;
+  if (access.role === 'BranchManager') {
+    return (
+      targetBranchId === access.branchId &&
+      targetRole !== 'MasterAdmin' &&
+      targetRole !== 'GeneralManager' &&
+      targetRole !== 'BranchManager'
+    );
+  }
+  return false;
+}
+
+function canWriteStaffCloudAccessDoc(targetRole: CloudStaffRole, targetBranchId: string): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (currentSession.isMasterAdmin) return true;
+  if (isGlobalCloudManager()) return targetRole !== 'MasterAdmin';
+  const access = currentSession.cloudStaffAccess;
+  if (!access || access.status !== 'active') return false;
+  if (access.role === 'BranchManager') {
+    return (
+      targetBranchId === access.branchId &&
+      (targetRole === 'BranchSupervisor' ||
+        targetRole === 'WarehouseStaff' ||
+        targetRole === 'CashierAccountant')
+    );
+  }
+  return false;
+}
+
+async function resolveCloudStaffAccessForUser(
+  user: FirebaseUser
+): Promise<CloudStaffAccessInfo | null> {
+  if (!user.email || !user.emailVerified) return null;
+  const emailLower = user.email.trim().toLowerCase();
+  if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return {
+      email: emailLower,
+      staffUserId: 'STAFF-ADMIN-01',
+      name: user.displayName || 'Bharat Kumar Luhar (Master Admin)',
+      role: 'MasterAdmin',
+      branchId: 'ALL',
+      status: 'active',
+    };
+  }
+  if (!isValidCloudStaffEmail(emailLower)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'staff_cloud_access', emailLower));
+    if (!snap.exists()) return null;
+    const raw = snap.data();
+    const roleStr = String(raw.role || '');
+    if (raw.status !== 'active' || !isCloudEligibleRole(roleStr)) {
+      return null;
+    }
+    return {
+      email: emailLower,
+      staffUserId: sanitizeId(String(raw.staffUserId || 'STAFF-CLOUD')),
+      name: clampStr(String(raw.name || user.displayName || 'Dashly Staff'), 120, 'Dashly Staff'),
+      role: roleStr,
+      branchId: sanitizeCloudBranchId(String(raw.branchId || 'Banswara')),
+      status: 'active',
+    };
+  } catch {
+    return null;
+  }
+}
 
 const sessionListeners = new Set<(s: CloudSessionState) => void>();
 let activeUnsubs: Unsubscribe[] = [];
@@ -452,11 +613,31 @@ function attachPublicCatalogListeners() {
   );
 }
 
-function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: boolean) {
+function attachAuthenticatedPrivateListeners(
+  user: FirebaseUser,
+  isMasterAdmin: boolean,
+  cloudStaffAccess: CloudStaffAccessInfo | null
+) {
   if (!pullHandlers || !user.emailVerified) return;
   clearPrivateListeners();
 
   const uid = sanitizeId(user.uid);
+  const isGlobalMgr =
+    isMasterAdmin ||
+    Boolean(
+      cloudStaffAccess &&
+        cloudStaffAccess.status === 'active' &&
+        (cloudStaffAccess.role === 'MasterAdmin' || cloudStaffAccess.role === 'GeneralManager') &&
+        cloudStaffAccess.branchId === 'ALL'
+    );
+  const isBranchStaff = Boolean(
+    !isGlobalMgr &&
+      cloudStaffAccess &&
+      cloudStaffAccess.status === 'active' &&
+      cloudStaffAccess.branchId !== 'ALL'
+  );
+  const staffBranch = isBranchStaff ? sanitizeBranchId(cloudStaffAccess!.branchId) : null;
+  const isBranchMgr = Boolean(isBranchStaff && cloudStaffAccess?.role === 'BranchManager');
 
   // 1. Customer Profile Listener (strictly scoped to own doc)
   const profilePath = `customer_profiles/${uid}`;
@@ -486,8 +667,8 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
     )
   );
 
-  // 1B. Master Admin Full Customer Directory Listener (All 3 Hubs: Banswara / Sagwara / Dungarpur)
-  if (isMasterAdmin) {
+  // 1B. Master Admin & General Manager Full Customer Directory Listener (All 3 Hubs)
+  if (isGlobalMgr) {
     const customersPath = 'customer_profiles';
     activeUnsubs.push(
       onSnapshot(
@@ -518,12 +699,18 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
         }
       )
     );
+  }
 
-    // 1C. Master Admin Live Staff Roster Listener
+  // 1C. Live Staff Roster Listener (Global Managers see all; Branch Managers see own hub via where filter)
+  if (isGlobalMgr || (isBranchMgr && staffBranch)) {
     const staffRosterPath = 'staff_roster';
+    const rosterQuery = isGlobalMgr
+      ? collection(db, staffRosterPath)
+      : query(collection(db, staffRosterPath), where('branchId', '==', staffBranch));
+
     activeUnsubs.push(
       onSnapshot(
-        collection(db, staffRosterPath),
+        rosterQuery,
         (snap) => {
           const staffList: StaffUser[] = snap.docs.map((d) => {
             const raw = d.data();
@@ -560,12 +747,18 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
         }
       )
     );
+  }
 
-    // 1D. Master Admin Live Warehouse Attendance Logs Listener
+  // 1D. Live Warehouse Attendance Logs Listener (Global Managers all; Branch Staff own hub)
+  if (isGlobalMgr || (isBranchStaff && staffBranch)) {
     const attendancePath = 'attendance_logs';
+    const attendanceQuery = isGlobalMgr
+      ? collection(db, attendancePath)
+      : query(collection(db, attendancePath), where('branchId', '==', staffBranch));
+
     activeUnsubs.push(
       onSnapshot(
-        collection(db, attendancePath),
+        attendanceQuery,
         (snap) => {
           const logs: StaffAttendanceRecord[] = snap.docs.map((d) => {
             const raw = d.data();
@@ -598,10 +791,12 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
     );
   }
 
-  // 2. Orders Listener (Admin queries all hubs; Customer strictly filters ownerUid == uid)
+  // 2. Orders Listener (Global Managers all; Branch Staff own branchId; Customer strictly ownerUid == uid)
   const ordersPath = 'orders';
-  const ordersQuery = isMasterAdmin
+  const ordersQuery = isGlobalMgr
     ? collection(db, ordersPath)
+    : isBranchStaff && staffBranch
+    ? query(collection(db, ordersPath), where('branchId', '==', staffBranch))
     : query(collection(db, ordersPath), where('ownerUid', '==', uid));
 
   activeUnsubs.push(
@@ -668,8 +863,10 @@ function attachAuthenticatedPrivateListeners(user: FirebaseUser, isMasterAdmin: 
 
   // 3. Self-Return Warehouse Passes Listener
   const selfReturnsPath = 'self_returns';
-  const srQuery = isMasterAdmin
+  const srQuery = isGlobalMgr
     ? collection(db, selfReturnsPath)
+    : isBranchStaff && staffBranch
+    ? query(collection(db, selfReturnsPath), where('branchId', '==', staffBranch))
     : query(collection(db, selfReturnsPath), where('ownerUid', '==', uid));
 
   activeUnsubs.push(
@@ -711,7 +908,12 @@ export const FirebaseSyncService = {
 
       if (user) {
         const isMasterAdmin =
-          user.email === BOOTSTRAPPED_ADMIN_EMAIL && Boolean(user.emailVerified);
+          user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+          Boolean(user.emailVerified);
+        const cloudStaffAccess = user.emailVerified
+          ? await resolveCloudStaffAccessForUser(user)
+          : null;
+
         currentSession = {
           ...currentSession,
           authReady: true,
@@ -720,11 +922,14 @@ export const FirebaseSyncService = {
           displayName: user.displayName,
           emailVerified: user.emailVerified,
           isMasterAdmin,
+          isAuthorizedCloudStaff: Boolean(cloudStaffAccess && cloudStaffAccess.status === 'active'),
+          cloudStaffAccess,
           isSyncing: false,
           lastSyncedAt: new Date().toISOString(),
           cloudError: null,
         };
         notifySessionListeners();
+        pullHandlers?.onCloudStaffAccessResolved?.(cloudStaffAccess);
 
         if (isMasterAdmin) {
           try {
@@ -737,7 +942,7 @@ export const FirebaseSyncService = {
         }
 
         if (user.emailVerified) {
-          attachAuthenticatedPrivateListeners(user, isMasterAdmin);
+          attachAuthenticatedPrivateListeners(user, isMasterAdmin, cloudStaffAccess);
         }
       } else {
         currentSession = {
@@ -748,11 +953,14 @@ export const FirebaseSyncService = {
           displayName: null,
           emailVerified: false,
           isMasterAdmin: false,
+          isAuthorizedCloudStaff: false,
+          cloudStaffAccess: null,
           isSyncing: false,
           cloudOrderCount: 0,
           cloudCustomerCount: 0,
         };
         notifySessionListeners();
+        pullHandlers?.onCloudStaffAccessResolved?.(null);
       }
     });
   },
@@ -769,6 +977,25 @@ export const FirebaseSyncService = {
     return { ...currentSession };
   },
 
+  async resolveActiveCloudStaffAccess(): Promise<CloudStaffAccessInfo | null> {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) return null;
+    const access = await resolveCloudStaffAccessForUser(user);
+    currentSession = {
+      ...currentSession,
+      email: user.email,
+      displayName: user.displayName,
+      emailVerified: user.emailVerified,
+      isMasterAdmin:
+        user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+        Boolean(user.emailVerified),
+      isAuthorizedCloudStaff: Boolean(access && access.status === 'active'),
+      cloudStaffAccess: access,
+    };
+    notifySessionListeners();
+    return access;
+  },
+
   async signInWithGooglePopup(): Promise<{ success: boolean; error?: string }> {
     try {
       currentSession.isSyncing = true;
@@ -776,11 +1003,29 @@ export const FirebaseSyncService = {
       notifySessionListeners();
 
       const res = await signInWithPopup(auth, googleProvider);
-      if (res.user.email === BOOTSTRAPPED_ADMIN_EMAIL && res.user.emailVerified) {
+      if (
+        res.user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+        res.user.emailVerified
+      ) {
         await ensureBootstrappedAdminRecord(res.user);
       }
 
-      currentSession.isSyncing = false;
+      const access = res.user.emailVerified
+        ? await resolveCloudStaffAccessForUser(res.user)
+        : null;
+      currentSession = {
+        ...currentSession,
+        uid: res.user.uid,
+        email: res.user.email,
+        displayName: res.user.displayName,
+        emailVerified: res.user.emailVerified,
+        isMasterAdmin:
+          res.user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+          Boolean(res.user.emailVerified),
+        isAuthorizedCloudStaff: Boolean(access && access.status === 'active'),
+        cloudStaffAccess: access,
+        isSyncing: false,
+      };
       notifySessionListeners();
       return { success: true };
     } catch (error) {
@@ -797,18 +1042,17 @@ export const FirebaseSyncService = {
     await signOut(auth);
   },
 
-  // Push Full Catalog, Branch Settings & Closing Times from Master Admin to Cloud
+  // Push Full Catalog, Branch Settings & Closing Times from Master Admin or General Manager to Cloud
   async pushCatalogAndBranchesToCloud(
     products: Product[],
     settings: SystemSetting[],
     users: User[] = []
   ): Promise<{ success: boolean; count: number; error?: string }> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) {
+    if (!isGlobalCloudManager()) {
       return {
         success: false,
         count: 0,
-        error: 'क्लाउड कैटलॉग सिंक करने के लिए कृपया Master Admin ईमेल से Google Sign-In करें।',
+        error: 'क्लाउड कैटलॉग सिंक करने के लिए कृपया Master Admin या General Manager के अधिकृत Google अकाउंट से साइन-इन करें।',
       };
     }
 
@@ -1055,8 +1299,7 @@ export const FirebaseSyncService = {
   },
 
   async syncAdminOrderUpdateToCloud(order: Order): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
+    if (!canManageCloudBranchOps(sanitizeBranchId(order.branchId))) return;
 
     const cleanId = sanitizeId(order.orderId);
     const path = `orders/${cleanId}`;
@@ -1110,8 +1353,7 @@ export const FirebaseSyncService = {
   },
 
   async syncProductUpsertToCloud(product: Product): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
+    if (!canEditCloudCatalog()) return;
 
     const pId = sanitizeId(product.productId);
     const path = `products/${pId}`;
@@ -1155,10 +1397,13 @@ export const FirebaseSyncService = {
   },
 
   async syncBranchSettingToCloud(setting: SystemSetting): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
-
     const bId = sanitizeBranchId(setting.branchId);
+    const access = currentSession.cloudStaffAccess;
+    const allowed =
+      isGlobalCloudManager() ||
+      Boolean(access && access.status === 'active' && access.role === 'BranchManager' && access.branchId === bId);
+    if (!allowed) return;
+
     const path = `branches/${bId}`;
     try {
       const gstinClean = String(setting.gstin || '')
@@ -1190,8 +1435,8 @@ export const FirebaseSyncService = {
   },
 
   async syncStoreHoursToCloud(vendor: User): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
+    const bId = sanitizeBranchId(vendor.branchId);
+    if (!canManageCloudBranchOps(bId)) return;
 
     const vId = sanitizeId(vendor.userId);
     const path = `store_hours/${vId}`;
@@ -1200,7 +1445,7 @@ export const FirebaseSyncService = {
     try {
       await setDoc(doc(db, 'store_hours', vId), {
         vendorId: vId,
-        branchId: sanitizeBranchId(vendor.branchId),
+        branchId: bId,
         shopName: clampStr(vendor.shopName || vendor.name, 160, 'Dashly Store'),
         closingTime: validClosing,
         isClosed: Boolean(vendor.isClosed),
@@ -1212,8 +1457,9 @@ export const FirebaseSyncService = {
   },
 
   async syncStaffUserToCloud(staff: StaffUser): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
+    const rawBranch = String(staff.branchId || 'Banswara');
+    const validBranch = rawBranch === 'ALL' ? 'ALL' : sanitizeBranchId(rawBranch);
+    if (!canManageCloudStaffRecord(staff.role, validBranch)) return;
 
     const staffId = sanitizeId(staff.userId);
     const path = `staff_roster/${staffId}`;
@@ -1222,8 +1468,6 @@ export const FirebaseSyncService = {
       .trim()
       .slice(0, 24);
     const validPhone = rawPhone.length >= 10 ? rawPhone : '9414000001';
-    const rawBranch = String(staff.branchId || 'Banswara');
-    const validBranch = rawBranch === 'ALL' ? 'ALL' : sanitizeBranchId(rawBranch);
     const rawPass = String(staff.password || '').trim();
     const hashedOrMarker = !rawPass
       ? 'PASSWORD_RESET_REQUIRED'
@@ -1258,14 +1502,65 @@ export const FirebaseSyncService = {
       } else {
         await updateDoc(ref, payload);
       }
+
+      // Sync Zero-Trust Multi-Device Cloud Access record when a real Google email is linked
+      const emailLower = String(staff.email || '').trim().toLowerCase();
+      if (
+        isValidCloudStaffEmail(emailLower) &&
+        isCloudEligibleRole(staff.role) &&
+        canWriteStaffCloudAccessDoc(staff.role, validBranch)
+      ) {
+        const accessRef = doc(db, 'staff_cloud_access', emailLower);
+        const accessSnap = await getDoc(accessRef);
+        const accessPayload = {
+          email: emailLower,
+          staffUserId: staffId,
+          name: clampStr(staff.name, 120, 'Dashly Staff'),
+          role: staff.role,
+          branchId: validBranch,
+          status:
+            staff.status === 'blocked' || staff.requiresPortalLogin === false
+              ? ('blocked' as const)
+              : ('active' as const),
+          updatedAt: serverTimestamp(),
+        };
+        if (!accessSnap.exists()) {
+          await setDoc(accessRef, { ...accessPayload, createdAt: serverTimestamp() });
+        } else {
+          await updateDoc(accessRef, accessPayload);
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   },
 
+  async revokeStaffCloudEmailAccess(oldEmail: string): Promise<void> {
+    const emailLower = String(oldEmail || '').trim().toLowerCase();
+    if (!isValidCloudStaffEmail(emailLower)) return;
+    if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return;
+    const accessRef = doc(db, 'staff_cloud_access', emailLower);
+    try {
+      const snap = await getDoc(accessRef);
+      if (!snap.exists()) return;
+      const raw = snap.data();
+      const roleStr = String(raw.role || '');
+      const branchStr = String(raw.branchId || 'Banswara');
+      if (!isCloudEligibleRole(roleStr) || !canWriteStaffCloudAccessDoc(roleStr, branchStr)) {
+        return;
+      }
+      await updateDoc(accessRef, {
+        status: 'blocked',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore if caller doesn't have access to old email record
+    }
+  },
+
   async syncAttendanceLogToCloud(record: StaffAttendanceRecord): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || user.email !== BOOTSTRAPPED_ADMIN_EMAIL) return;
+    const bId = sanitizeBranchId(record.branchId);
+    if (!canManageCloudBranchOps(bId)) return;
 
     const attendanceId = sanitizeId(record.attendanceId);
     const staffUserId = sanitizeId(record.staffUserId);
@@ -1289,7 +1584,7 @@ export const FirebaseSyncService = {
         staffName: clampStr(record.staffName, 120, 'Dashly Staff'),
         staffPhone: validPhone,
         staffRole: clampStr(record.staffRole, 64, 'WarehouseStaff'),
-        branchId: sanitizeBranchId(record.branchId),
+        branchId: bId,
         dateStr: validDate,
         checkInTime: clampStr(record.checkInTime, 48, new Date().toISOString()),
         ...(record.checkOutTime ? { checkOutTime: clampStr(record.checkOutTime, 48) } : {}),

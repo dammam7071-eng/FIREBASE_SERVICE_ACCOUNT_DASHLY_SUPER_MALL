@@ -36,7 +36,11 @@ import {
   isOrderReturnedOrCancelled,
 } from '../types';
 import { generateLogisticsBarcode, extractShortCode } from '../utils/parcelLabel';
-import { FirebaseSyncService } from './firebaseSync';
+import {
+  CloudStaffAccessInfo,
+  FirebaseSyncService,
+  isValidCloudStaffEmail,
+} from './firebaseSync';
 import {
   devLog,
   generateSecureOtp,
@@ -2667,6 +2671,55 @@ FirebaseSyncService.init({
     );
     saveAndNotify();
   },
+  onCloudStaffAccessResolved(access) {
+    if (!access || access.status !== 'active') return;
+    const emailLower = access.email.trim().toLowerCase();
+    const existing = state.staffUsers.find(
+      (s) =>
+        s.userId === access.staffUserId ||
+        (s.email && s.email.trim().toLowerCase() === emailLower) ||
+        (access.role === 'MasterAdmin' && s.role === 'MasterAdmin')
+    );
+    let resolvedStaff: StaffUser;
+    if (existing) {
+      resolvedStaff = {
+        ...existing,
+        email: emailLower,
+        role: existing.role === 'MasterAdmin' ? 'MasterAdmin' : access.role,
+        branchId: existing.role === 'MasterAdmin' ? 'ALL' : access.branchId,
+        status: 'active',
+      };
+      state.staffUsers = state.staffUsers.map((s) =>
+        s.userId === existing.userId ? resolvedStaff : s
+      );
+    } else {
+      resolvedStaff = {
+        userId: access.staffUserId,
+        name: access.name,
+        email: emailLower,
+        password: 'GOOGLE_AUTH_ONLY',
+        role: access.role,
+        requiresPortalLogin: true,
+        branchId: access.branchId,
+        phone: '9414000000',
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+      state.staffUsers = [...state.staffUsers, resolvedStaff];
+    }
+
+    if (
+      !state.currentStaffUser ||
+      state.currentStaffUser.userId === resolvedStaff.userId ||
+      state.currentStaffUser.email?.toLowerCase() === emailLower
+    ) {
+      state.currentStaffUser = { ...resolvedStaff, password: '' };
+      if (resolvedStaff.branchId && resolvedStaff.branchId !== 'ALL') {
+        state.selectedBranchId = resolvedStaff.branchId;
+      }
+    }
+    saveAndNotify();
+  },
 });
 
 export const MallStore = {
@@ -4513,6 +4566,10 @@ export const MallStore = {
     );
 
     saveAndNotify();
+    const updatedOrder = state.orders.find((o) => o.orderId === orderId);
+    if (updatedOrder) {
+      void FirebaseSyncService.syncAdminOrderUpdateToCloud(updatedOrder);
+    }
     return { success: true };
   },
 
@@ -4576,6 +4633,10 @@ export const MallStore = {
     );
 
     saveAndNotify();
+    const deliveredOrder = state.orders.find((o) => o.orderId === orderId);
+    if (deliveredOrder) {
+      void FirebaseSyncService.syncAdminOrderUpdateToCloud(deliveredOrder);
+    }
     return { success: true };
   },
 
@@ -5699,6 +5760,121 @@ export const MallStore = {
     return { success: true, staff: state.currentStaffUser };
   },
 
+  loginStaffViaVerifiedCloudAccess(
+    access: CloudStaffAccessInfo | null
+  ): { success: boolean; staff?: StaffUser; error?: string } {
+    if (!access || access.status !== 'active') {
+      return {
+        success: false,
+        error:
+          'यह Google / Gmail अकाउंट अभी किसी सक्रिय स्टाफ से लिंक नहीं है। कृपया Master Admin या Branch Manager से अपने स्टाफ खाते में यह Gmail लिंक करवाएं।',
+      };
+    }
+
+    const emailLower = access.email.trim().toLowerCase();
+    const existing = state.staffUsers.find(
+      (s) =>
+        s.userId === access.staffUserId ||
+        (s.email && s.email.trim().toLowerCase() === emailLower) ||
+        (access.role === 'MasterAdmin' && s.role === 'MasterAdmin')
+    );
+
+    let activeStaff: StaffUser;
+    if (existing) {
+      if (existing.status === 'blocked') {
+        return {
+          success: false,
+          error: 'यह स्टाफ खाता अवरुद्ध (Blocked) है। कृपया Master Admin से संपर्क करें।',
+        };
+      }
+      activeStaff = {
+        ...existing,
+        email: emailLower,
+        role: existing.role === 'MasterAdmin' ? 'MasterAdmin' : access.role,
+        branchId: existing.role === 'MasterAdmin' ? 'ALL' : access.branchId,
+      };
+      state.staffUsers = state.staffUsers.map((s) =>
+        s.userId === existing.userId ? activeStaff : s
+      );
+    } else {
+      activeStaff = {
+        userId: access.staffUserId,
+        name: access.name,
+        email: emailLower,
+        password: 'GOOGLE_AUTH_ONLY',
+        role: access.role,
+        requiresPortalLogin: true,
+        branchId: access.branchId,
+        phone: '9414000000',
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+      state.staffUsers = [...state.staffUsers, activeStaff];
+    }
+
+    resetAuthFailures('staff');
+    state.currentStaffUser = { ...activeStaff, password: '' };
+    if (activeStaff.branchId && activeStaff.branchId !== 'ALL') {
+      state.selectedBranchId = activeStaff.branchId;
+    }
+    saveAndNotify();
+    return { success: true, staff: state.currentStaffUser };
+  },
+
+  updateStaffCloudEmail(
+    targetUserId: string,
+    newEmail: string,
+    actor?: { role: StaffRole; branchId: string }
+  ): { success: boolean; staff?: StaffUser; error?: string } {
+    const cleanEmail = String(newEmail || '').trim().toLowerCase();
+    if (!isValidCloudStaffEmail(cleanEmail)) {
+      return {
+        success: false,
+        error: 'कृपया सही Gmail / Google ईमेल पता लिखें (जैसे: divyansh.luhar@gmail.com)।',
+      };
+    }
+    const staff = state.staffUsers.find((s) => s.userId === targetUserId);
+    if (!staff) {
+      return { success: false, error: 'स्टाफ सदस्य नहीं मिला।' };
+    }
+    if (actor && actor.role === 'BranchManager') {
+      if (
+        staff.role === 'MasterAdmin' ||
+        staff.role === 'GeneralManager' ||
+        staff.role === 'BranchManager'
+      ) {
+        return {
+          success: false,
+          error: 'मैनेजर या मास्टर एडमिन का क्लाउड ईमेल केवल मास्टर एडमिन बदल सकते हैं।',
+        };
+      }
+      if (staff.branchId !== actor.branchId) {
+        return { success: false, error: 'आप केवल अपनी शाखा के स्टाफ का Gmail लिंक कर सकते हैं।' };
+      }
+    }
+    const duplicate = state.staffUsers.find(
+      (s) => s.userId !== targetUserId && s.email && s.email.trim().toLowerCase() === cleanEmail
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        error: `यह ईमेल (${cleanEmail}) पहले से "${duplicate.name}" से जुड़ा हुआ है।`,
+      };
+    }
+
+    const oldEmail = staff.email;
+    if (oldEmail && oldEmail.trim().toLowerCase() !== cleanEmail) {
+      void FirebaseSyncService.revokeStaffCloudEmailAccess(oldEmail);
+    }
+    staff.email = cleanEmail;
+    if (state.currentStaffUser?.userId === targetUserId) {
+      state.currentStaffUser = { ...state.currentStaffUser, email: cleanEmail };
+    }
+    saveAndNotify();
+    void FirebaseSyncService.syncStaffUserToCloud(staff);
+    return { success: true, staff };
+  },
+
   logoutStaff() {
     state.currentStaffUser = null;
     saveAndNotify();
@@ -5767,8 +5943,12 @@ export const MallStore = {
     if (!staff) {
       return { success: false, error: 'स्टाफ सदस्य नहीं मिला।' };
     }
-    if (staff.role === 'MasterAdmin' || staff.role === 'BranchManager') {
-      return { success: false, error: 'मैनेजर या मास्टर एडमिन का पासवर्ड केवल मास्टर एडमिन ही बदल सकते हैं।' };
+    if (
+      staff.role === 'MasterAdmin' ||
+      staff.role === 'GeneralManager' ||
+      staff.role === 'BranchManager'
+    ) {
+      return { success: false, error: 'मैनेजर, जनरल मैनेजर या मास्टर एडमिन का पासवर्ड केवल मास्टर एडमिन ही बदल सकते हैं।' };
     }
     if (staff.branchId !== managerBranchId) {
       return { success: false, error: 'आप केवल अपनी शाखा के स्टाफ का पासवर्ड बदल सकते हैं।' };
@@ -5788,8 +5968,12 @@ export const MallStore = {
     if (!staff) {
       return { success: false, error: 'स्टाफ सदस्य नहीं मिला।' };
     }
-    if (staff.role === 'MasterAdmin' || staff.role === 'BranchManager') {
-      return { success: false, error: 'मैनेजर या मास्टर एडमिन को ब्लॉक नहीं किया जा सकता।' };
+    if (
+      staff.role === 'MasterAdmin' ||
+      staff.role === 'GeneralManager' ||
+      staff.role === 'BranchManager'
+    ) {
+      return { success: false, error: 'मैनेजर, जनरल मैनेजर या मास्टर एडमिन को ब्लॉक नहीं किया जा सकता।' };
     }
     if (staff.branchId !== managerBranchId) {
       return { success: false, error: 'आप केवल अपनी शाखा के स्टाफ की स्थिति बदल सकते हैं।' };
@@ -5803,7 +5987,7 @@ export const MallStore = {
     return { success: true };
   },
 
-  // Master Admin & Branch Manager Power: Create new staff using 10-digit Mobile Number + Custom Password
+  // Master Admin & Branch Manager Power: Create new staff using 10-digit Mobile Number + Custom Password + Optional Gmail Cloud Sync
   masterAdminCreateStaff(staffData: {
     name: string;
     email?: string;
@@ -5813,7 +5997,7 @@ export const MallStore = {
     requiresPortalLogin?: boolean;
     shiftTiming?: string;
     addedBy?: string;
-    createdByRole?: 'MasterAdmin' | 'BranchManager';
+    createdByRole?: 'MasterAdmin' | 'GeneralManager' | 'BranchManager';
     branchId: string;
     phone: string;
   }): { success: boolean; staff?: StaffUser; error?: string } {
@@ -5833,13 +6017,17 @@ export const MallStore = {
 
     if (
       staffData.createdByRole === 'BranchManager' &&
-      (staffData.role === 'MasterAdmin' || staffData.role === 'BranchManager')
+      (staffData.role === 'MasterAdmin' ||
+        staffData.role === 'GeneralManager' ||
+        staffData.role === 'BranchManager')
     ) {
       return {
         success: false,
-        error: 'ब्रांच मैनेजर केवल सुपरवाइजर, वेयरहाउस व अपनी शाखा के अन्य स्टाफ की ID बना सकते हैं। मैनेजर की ID केवल मास्टर एडमिन बना सकते हैं।',
+        error: 'ब्रांच मैनेजर केवल सुपरवाइजर, वेयरहाउस व अपनी शाखा के अन्य स्टाफ की ID बना सकते हैं। मैनेजर या जनरल मैनेजर की ID केवल मास्टर एडमिन बना सकते हैं।',
       };
     }
+
+    const effectiveBranchId = staffData.role === 'GeneralManager' ? 'ALL' : staffData.branchId;
 
     const normalize10 = (v: string): string => {
       const d = String(v || '').replace(/\D/g, '');
@@ -5870,7 +6058,7 @@ export const MallStore = {
       }
     } else {
       const phoneDuplicate = state.staffUsers.some(
-        (s) => normalize10(s.phone) === phone10 && s.branchId === staffData.branchId
+        (s) => normalize10(s.phone) === phone10 && s.branchId === effectiveBranchId
       );
       if (phoneDuplicate) {
         return { success: false, error: 'इस मोबाइल नंबर से इस शाखा में पहले से स्टाफ दर्ज है।' };
@@ -5878,7 +6066,9 @@ export const MallStore = {
     }
 
     const rolePrefix =
-      staffData.role === 'BranchManager'
+      staffData.role === 'GeneralManager'
+        ? 'GM'
+        : staffData.role === 'BranchManager'
         ? 'MGR'
         : staffData.role === 'BranchSupervisor'
         ? 'SUP'
@@ -5886,9 +6076,11 @@ export const MallStore = {
         ? 'WH'
         : 'STF';
     const branchCode =
-      staffData.branchId === 'Sagwara'
+      effectiveBranchId === 'ALL'
+        ? 'ALL'
+        : effectiveBranchId === 'Sagwara'
         ? 'SGW'
-        : staffData.branchId === 'Dungarpur'
+        : effectiveBranchId === 'Dungarpur'
         ? 'DGP'
         : 'BSW';
     const autoUserId = `${rolePrefix}-${branchCode}-${phone10.slice(-4)}`;
@@ -5908,7 +6100,7 @@ export const MallStore = {
       requiresPortalLogin: requiresLogin,
       shiftTiming: (staffData.shiftTiming || '').trim() || '08:00 AM - 08:00 PM',
       addedBy: staffData.addedBy || 'Master Admin',
-      branchId: staffData.branchId,
+      branchId: effectiveBranchId,
       phone: phone10,
       status: 'active',
       createdAt: new Date().toISOString(),
@@ -5963,6 +6155,7 @@ export const MallStore = {
     );
 
     saveAndNotify();
+    void FirebaseSyncService.syncAdminOrderUpdateToCloud(order);
     return { success: true };
   },
 

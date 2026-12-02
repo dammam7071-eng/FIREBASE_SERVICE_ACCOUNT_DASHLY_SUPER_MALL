@@ -338,6 +338,7 @@ export interface CustomerProfile {
 
 export type StaffRole =
   | 'MasterAdmin'
+  | 'GeneralManager'
   | 'BranchManager'
   | 'BranchSupervisor'
   | 'WarehouseStaff'
@@ -360,6 +361,7 @@ export const STAFF_ROLE_OPTIONS: {
   defaultRequiresLogin: boolean;
   supervisorCanAdd: boolean;
 }[] = [
+  { value: 'GeneralManager', labelHi: 'जनरल मैनेजर (General Manager · सभी 3 शाखाएं)', labelEn: 'General Manager (All 3 Hubs)', emoji: '🏅', defaultRequiresLogin: true, supervisorCanAdd: false },
   { value: 'BranchManager', labelHi: 'ब्रांच मैनेजर (Branch Manager)', labelEn: 'Branch Manager', emoji: '👔', defaultRequiresLogin: true, supervisorCanAdd: false },
   { value: 'BranchSupervisor', labelHi: 'ब्रांच सुपरवाइजर (Supervisor)', labelEn: 'Branch Supervisor', emoji: '📋', defaultRequiresLogin: true, supervisorCanAdd: false },
   { value: 'WarehouseStaff', labelHi: 'वेयरहाउस इनचार्ज (Warehouse Incharge)', labelEn: 'Warehouse Incharge', emoji: '📦', defaultRequiresLogin: true, supervisorCanAdd: false },

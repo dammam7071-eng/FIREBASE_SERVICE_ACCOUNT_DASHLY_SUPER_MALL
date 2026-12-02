@@ -91,6 +91,15 @@ function isStaffPortalMode(mode: PortalMode): boolean {
 function hasStaffPortalAccess(staff: StaffUser | null, mode: PortalMode): boolean {
   if (!staff || staff.status !== 'active') return false;
   if (staff.role === 'MasterAdmin') return true;
+  if (staff.role === 'GeneralManager') {
+    return (
+      mode === 'branch_manager' ||
+      mode === 'manager' ||
+      mode === 'branch_supervisor' ||
+      mode === 'warehouse' ||
+      mode === 'attendance'
+    );
+  }
   if (mode === 'branch_manager' || mode === 'manager') {
     return staff.role === 'BranchManager' || staff.role === 'CashierAccountant';
   }
