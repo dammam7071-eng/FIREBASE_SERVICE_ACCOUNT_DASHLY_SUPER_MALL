@@ -390,6 +390,7 @@ export interface StaffUser {
   branchId: string; // 'Banswara' | 'Sagwara' | 'Dungarpur' | 'ALL'
   phone: string;
   status: 'active' | 'blocked';
+  monthlyBasicSalary?: number; // Default monthly basic salary in INR for automatic payroll sheet generation
   createdAt: string;
 }
 
@@ -881,4 +882,40 @@ export const INTERNSHIP_DURATION_OPTIONS: {
   { value: '6_Months', months: 6, labelHi: '6 महीने की इंटर्नशिप', labelEn: '6 Months Internship', highlightHi: 'लाइव हब मैनेजमेंट, बिलिंग व टीम ट्रेनिंग' },
   { value: '12_Months', months: 12, labelHi: '1 साल (12 महीने) की इंटर्नशिप', labelEn: '1 Year (12 Months) Internship', highlightHi: 'मैनेजमेंट ट्रेनी प्रोग्राम + फुल-टाइम नौकरी का मौका' },
 ];
+
+export type PayrollPaymentMethod = 'CASH' | 'UPI' | 'BANK_TRANSFER';
+
+export type PayrollStatus = 'Draft' | 'Paid';
+
+export interface StaffPayrollRecord {
+  payrollId: string; // e.g. 'PAY_2026_12_STAFF_101'
+  monthKey: string; // 'YYYY-MM'
+  slipNumber: string; // e.g. 'SAL-202612-101'
+  staffUserId: string;
+  staffName: string;
+  staffPhone: string;
+  staffRole: string;
+  branchId: string; // 'Banswara' | 'Sagwara' | 'Dungarpur' | 'ALL'
+  monthlyBasicSalary: number;
+  totalDaysInMonth: number;
+  paidOffDays: number;
+  presentDays: number;
+  lateDays: number;
+  totalHoursWorked: number;
+  payableDays: number;
+  earnedBasic: number;
+  overtimeBonus: number;
+  advanceDeduction: number;
+  lateOtherDeduction: number;
+  netPayableSalary: number;
+  status: PayrollStatus;
+  paymentMethod?: PayrollPaymentMethod;
+  paymentReference?: string;
+  paidAt?: string;
+  paidBy?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

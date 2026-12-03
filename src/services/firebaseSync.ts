@@ -36,11 +36,14 @@ import {
   JobPositionRole,
   Order,
   OrderStatus,
+  PayrollPaymentMethod,
+  PayrollStatus,
   Product,
   ProductCategory,
   RegisteredCustomerRecord,
   SelfReturnRequest,
   StaffAttendanceRecord,
+  StaffPayrollRecord,
   StaffRole,
   StaffUser,
   SystemSetting,
@@ -88,6 +91,7 @@ export interface CloudSessionState {
   cloudOrderCount: number;
   cloudCustomerCount: number;
   cloudJobAppCount: number;
+  cloudPayrollCount: number;
 }
 
 export interface CloudPullHandlers {
@@ -102,6 +106,7 @@ export interface CloudPullHandlers {
   onCloudAttendanceLogs?: (logs: StaffAttendanceRecord[]) => void;
   onCloudStaffAccessResolved?: (access: CloudStaffAccessInfo | null) => void;
   onCloudJobApplications?: (apps: JobApplication[]) => void;
+  onCloudPayrollRecords?: (records: StaffPayrollRecord[]) => void;
 }
 
 export interface CloudSyncedOrderPatch {
@@ -216,6 +221,7 @@ let currentSession: CloudSessionState = {
   cloudOrderCount: 0,
   cloudCustomerCount: 0,
   cloudJobAppCount: 0,
+  cloudPayrollCount: 0,
 };
 
 function isGlobalCloudManager(): boolean {
@@ -741,6 +747,10 @@ function attachAuthenticatedPrivateListeners(
               addedBy: raw.addedBy ? String(raw.addedBy) : undefined,
               branchId: validBranch,
               status: raw.status === 'blocked' ? 'blocked' : 'active',
+              monthlyBasicSalary:
+                typeof raw.monthlyBasicSalary === 'number' && raw.monthlyBasicSalary >= 0
+                  ? Math.min(500000, raw.monthlyBasicSalary)
+                  : undefined,
               createdAt: tsToIso(raw.createdAt),
             };
           });
@@ -956,6 +966,68 @@ function attachAuthenticatedPrivateListeners(
       }
     )
   );
+
+  // 5. Staff Payroll & Salary Slips Listener (Global Managers all; Branch Managers own hub)
+  if (isGlobalMgr || (isBranchMgr && staffBranch)) {
+    const payrollPath = 'staff_payroll';
+    const payrollQuery = isGlobalMgr
+      ? collection(db, payrollPath)
+      : query(collection(db, payrollPath), where('branchId', '==', staffBranch));
+
+    activeUnsubs.push(
+      onSnapshot(
+        payrollQuery,
+        (snap) => {
+          currentSession.cloudPayrollCount = snap.size;
+          const records: StaffPayrollRecord[] = snap.docs.map((d) => {
+            const raw = d.data();
+            const rawBranch = String(raw.branchId || 'Banswara');
+            return {
+              payrollId: String(raw.payrollId || d.id),
+              monthKey: String(raw.monthKey || new Date().toISOString().slice(0, 7)),
+              slipNumber: String(raw.slipNumber || `SAL-${d.id}`),
+              staffUserId: String(raw.staffUserId || ''),
+              staffName: String(raw.staffName || 'Dashly Staff'),
+              staffPhone: String(raw.staffPhone || '9414000001'),
+              staffRole: String(raw.staffRole || 'WarehouseStaff'),
+              branchId: rawBranch === 'ALL' ? 'ALL' : sanitizeBranchId(rawBranch),
+              monthlyBasicSalary: Number(raw.monthlyBasicSalary || 0),
+              totalDaysInMonth: Number(raw.totalDaysInMonth || 30),
+              paidOffDays: Number(raw.paidOffDays || 0),
+              presentDays: Number(raw.presentDays || 0),
+              lateDays: Number(raw.lateDays || 0),
+              totalHoursWorked: Number(raw.totalHoursWorked || 0),
+              payableDays: Number(raw.payableDays || 0),
+              earnedBasic: Number(raw.earnedBasic || 0),
+              overtimeBonus: Number(raw.overtimeBonus || 0),
+              advanceDeduction: Number(raw.advanceDeduction || 0),
+              lateOtherDeduction: Number(raw.lateOtherDeduction || 0),
+              netPayableSalary: Number(raw.netPayableSalary || 0),
+              status: raw.status === 'Paid' ? ('Paid' as PayrollStatus) : ('Draft' as PayrollStatus),
+              paymentMethod:
+                raw.paymentMethod === 'UPI' ||
+                raw.paymentMethod === 'BANK_TRANSFER' ||
+                raw.paymentMethod === 'CASH'
+                  ? (raw.paymentMethod as PayrollPaymentMethod)
+                  : undefined,
+              paymentReference: raw.paymentReference ? String(raw.paymentReference) : undefined,
+              paidAt: raw.paidAt ? String(raw.paidAt) : undefined,
+              paidBy: raw.paidBy ? String(raw.paidBy) : undefined,
+              notes: raw.notes ? String(raw.notes) : undefined,
+              createdAt: tsToIso(raw.createdAt),
+              updatedAt: tsToIso(raw.updatedAt),
+            };
+          });
+          pullHandlers?.onCloudPayrollRecords?.(records);
+          currentSession.lastSyncedAt = new Date().toISOString();
+          notifySessionListeners();
+        },
+        (error) => {
+          console.warn('Staff payroll snapshot notice:', error.message);
+        }
+      )
+    );
+  }
 }
 
 export const FirebaseSyncService = {
@@ -1556,6 +1628,9 @@ export const FirebaseSyncService = {
         ...(staff.addedBy ? { addedBy: clampStr(staff.addedBy, 120) } : {}),
         branchId: validBranch,
         status: staff.status === 'blocked' ? 'blocked' : 'active',
+        ...(typeof staff.monthlyBasicSalary === 'number' && staff.monthlyBasicSalary >= 0
+          ? { monthlyBasicSalary: Math.min(500000, Math.round(staff.monthlyBasicSalary)) }
+          : {}),
         updatedAt: serverTimestamp(),
       };
       if (!snap.exists()) {
@@ -1784,6 +1859,106 @@ export const FirebaseSyncService = {
       const msg = error instanceof Error ? error.message : String(error);
       console.warn(`Job application cloud update notice (${path}):`, msg);
       return { synced: false, error: msg };
+    }
+  },
+
+  async syncPayrollRecordToCloud(
+    record: StaffPayrollRecord
+  ): Promise<{ synced: boolean; error?: string }> {
+    if (!isGlobalCloudManager()) {
+      return {
+        synced: false,
+        error: 'सैलरी रिकॉर्ड क्लाउड में सेव करने की अनुमति केवल Master Admin या General Manager को है।',
+      };
+    }
+
+    const cleanId = sanitizeId(record.payrollId, `PAY_${Date.now()}`);
+    const payrollId = cleanId.length >= 6 ? cleanId : `PAY_${cleanId}`;
+    const path = `staff_payroll/${payrollId}`;
+    const rawPhone = String(record.staffPhone || '9414000001')
+      .replace(/[^0-9+\-\s]/g, '')
+      .trim()
+      .slice(0, 24);
+    const validPhone = rawPhone.length >= 10 ? rawPhone : '9414000001';
+    const rawMonth = String(record.monthKey || new Date().toISOString().slice(0, 7)).slice(0, 7);
+    const validMonth = /^[0-9]{4}-[0-9]{2}$/.test(rawMonth)
+      ? rawMonth
+      : new Date().toISOString().slice(0, 7);
+    const cleanSlip = sanitizeId(record.slipNumber, `SAL-${validMonth.replace('-', '')}-001`).slice(
+      0,
+      64
+    );
+    const slipNumber = cleanSlip.length >= 4 ? cleanSlip : `SAL-${cleanSlip}`;
+
+    const basePayload: Record<string, unknown> = {
+      payrollId,
+      monthKey: validMonth,
+      slipNumber,
+      staffUserId: sanitizeId(record.staffUserId, 'STAFF_01'),
+      staffName: clampStr(record.staffName, 120, 'Dashly Staff'),
+      staffPhone: validPhone,
+      staffRole: clampStr(record.staffRole, 80, 'WarehouseStaff'),
+      branchId: sanitizeCloudBranchId(record.branchId),
+      monthlyBasicSalary: Math.max(0, Math.min(500000, Math.round(Number(record.monthlyBasicSalary || 0)))),
+      totalDaysInMonth: Math.max(28, Math.min(31, Math.round(Number(record.totalDaysInMonth || 30)))),
+      paidOffDays: Math.max(0, Math.min(31, Number(record.paidOffDays || 0))),
+      presentDays: Math.max(0, Math.min(31, Number(record.presentDays || 0))),
+      lateDays: Math.max(0, Math.min(31, Math.round(Number(record.lateDays || 0)))),
+      totalHoursWorked: Math.max(0, Math.min(744, Math.round(Number(record.totalHoursWorked || 0) * 100) / 100)),
+      payableDays: Math.max(0, Math.min(31, Number(record.payableDays || 0))),
+      earnedBasic: Math.max(0, Math.min(500000, Math.round(Number(record.earnedBasic || 0)))),
+      overtimeBonus: Math.max(0, Math.min(200000, Math.round(Number(record.overtimeBonus || 0)))),
+      advanceDeduction: Math.max(0, Math.min(500000, Math.round(Number(record.advanceDeduction || 0)))),
+      lateOtherDeduction: Math.max(0, Math.min(200000, Math.round(Number(record.lateOtherDeduction || 0)))),
+      netPayableSalary: Math.max(0, Math.min(700000, Math.round(Number(record.netPayableSalary || 0)))),
+      status: record.status === 'Paid' ? 'Paid' : 'Draft',
+      updatedAt: serverTimestamp(),
+    };
+
+    if (
+      record.paymentMethod === 'CASH' ||
+      record.paymentMethod === 'UPI' ||
+      record.paymentMethod === 'BANK_TRANSFER'
+    ) {
+      basePayload.paymentMethod = record.paymentMethod;
+    }
+    if (record.paymentReference && record.paymentReference.trim()) {
+      basePayload.paymentReference = clampStr(record.paymentReference, 120);
+    }
+    if (record.paidAt && record.paidAt.trim()) {
+      basePayload.paidAt = clampStr(record.paidAt, 48);
+    }
+    if (record.paidBy && record.paidBy.trim()) {
+      basePayload.paidBy = clampStr(record.paidBy, 120);
+    }
+    if (record.notes && record.notes.trim()) {
+      basePayload.notes = clampStr(record.notes, 300);
+    }
+
+    try {
+      const ref = doc(db, 'staff_payroll', payrollId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, { ...basePayload, createdAt: serverTimestamp() });
+      } else {
+        await updateDoc(ref, basePayload);
+      }
+      return { synced: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`Staff payroll cloud sync notice (${path}):`, msg);
+      return { synced: false, error: msg };
+    }
+  },
+
+  async deletePayrollRecordInCloud(payrollId: string): Promise<void> {
+    if (!currentSession.isMasterAdmin) return;
+    const cleanId = sanitizeId(payrollId);
+    const path = `staff_payroll/${cleanId}`;
+    try {
+      await deleteDoc(doc(db, 'staff_payroll', cleanId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
     }
   },
 

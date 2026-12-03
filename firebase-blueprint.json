@@ -540,6 +540,10 @@
           "type": "string",
           "enum": ["active", "blocked"]
         },
+        "monthlyBasicSalary": {
+          "type": "number",
+          "description": "Fixed monthly basic salary in INR (0 to 500000)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -838,6 +842,150 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StaffPayrollRecord": {
+      "title": "StaffPayrollRecord",
+      "description": "Monthly staff salary calculation and official payslip record synchronized across authorized devices.",
+      "type": "object",
+      "properties": {
+        "payrollId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^20[2-9][0-9]-(0[1-9]|1[0-2])$"
+        },
+        "slipNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "staffPhone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "staffRole": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur", "ALL"]
+        },
+        "monthlyBasicSalary": {
+          "type": "number"
+        },
+        "totalDaysInMonth": {
+          "type": "number"
+        },
+        "paidOffDays": {
+          "type": "number"
+        },
+        "presentDays": {
+          "type": "number"
+        },
+        "lateDays": {
+          "type": "number"
+        },
+        "totalHoursWorked": {
+          "type": "number"
+        },
+        "payableDays": {
+          "type": "number"
+        },
+        "earnedBasic": {
+          "type": "number"
+        },
+        "overtimeBonus": {
+          "type": "number"
+        },
+        "advanceDeduction": {
+          "type": "number"
+        },
+        "lateOtherDeduction": {
+          "type": "number"
+        },
+        "netPayableSalary": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Paid"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CASH", "UPI", "BANK_TRANSFER"]
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "paidBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "payrollId",
+        "monthKey",
+        "slipNumber",
+        "staffUserId",
+        "staffName",
+        "staffPhone",
+        "staffRole",
+        "branchId",
+        "monthlyBasicSalary",
+        "totalDaysInMonth",
+        "paidOffDays",
+        "presentDays",
+        "lateDays",
+        "totalHoursWorked",
+        "payableDays",
+        "earnedBasic",
+        "overtimeBonus",
+        "advanceDeduction",
+        "lateOtherDeduction",
+        "netPayableSalary",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -884,6 +1032,10 @@
     "/job_applications/{applicationId}": {
       "schema": { "$ref": "#/entities/JobApplication" },
       "description": "Private job and internship (3/6/12 months) applications isolated to applicant ownerUid, Master Admin, General Manager, and respective Branch Manager."
+    },
+    "/staff_payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/StaffPayrollRecord" },
+      "description": "Private monthly staff salary sheets and official payslips editable by Master Admin / General Manager and viewable by Branch Managers for their own hub."
     }
   }
 }

@@ -54,6 +54,7 @@ import {
   Store,
   Mail,
   GraduationCap,
+  IndianRupee,
 } from 'lucide-react';
 import {
   User,
@@ -82,6 +83,7 @@ import {
 import { WarehouseAttendanceKiosk } from './WarehouseAttendanceKiosk';
 import { VendorAuthOnboardingModal } from './VendorAuthOnboardingModal';
 import { CareersAdminPanel } from './CareersAdminPanel';
+import { StaffPayrollPanel } from './StaffPayrollPanel';
 import { useLanguage } from '../services/languageContext';
 
 interface MasterAdminPortalProps {
@@ -110,6 +112,7 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
     | 'live_orders'
     | 'staff'
     | 'attendance'
+    | 'payroll'
     | 'careers_hr'
     | 'matrix'
     | 'warehouse_stock'
@@ -1467,6 +1470,22 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('payroll')}
+          className={`px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+            activeTab === 'payroll'
+              ? 'bg-emerald-800 text-white shadow-xs border border-emerald-900'
+              : 'bg-emerald-50 text-emerald-950 border border-emerald-300 hover:bg-emerald-100'
+          }`}
+        >
+          <IndianRupee className="w-3.5 h-3.5" />
+          <span>
+            {isHindi
+              ? `सैलरी व पेरोल (${(storeState.payrollRecords || []).length})`
+              : `Salary & Payroll (${(storeState.payrollRecords || []).length})`}
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('careers_hr')}
           className={`px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'careers_hr'
@@ -1525,6 +1544,20 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           attendanceLogs={storeState.staffAttendanceLogs || []}
           defaultBranchId="Banswara"
           defaultView="register"
+        />
+      )}
+
+      {/* TAB: STAFF SALARY & MONTHLY PAYROLL SLIPS */}
+      {activeTab === 'payroll' && (
+        <StaffPayrollPanel
+          staffUsers={staffList}
+          riders={users.filter((u) => u.role === 'RiderApp')}
+          attendanceLogs={storeState.staffAttendanceLogs || []}
+          payrollRecords={storeState.payrollRecords || []}
+          branchScope="ALL"
+          canEdit={true}
+          isMasterAdmin={true}
+          actorName={currentStaffUser?.name || 'Bharat Kumar Luhar (Master Admin)'}
         />
       )}
 

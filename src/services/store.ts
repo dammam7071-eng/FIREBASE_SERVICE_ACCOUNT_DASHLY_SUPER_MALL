@@ -32,6 +32,7 @@ import {
   VendorPayoutSettlementBatchItem,
   RegisteredCustomerRecord,
   StaffAttendanceRecord,
+  StaffPayrollRecord,
   JobApplication,
   JobApplicationType,
   JobPositionRole,
@@ -2110,6 +2111,7 @@ export interface MallStoreState {
   registeredCustomers: RegisteredCustomerRecord[];
   staffAttendanceLogs: StaffAttendanceRecord[];
   jobApplications: JobApplication[];
+  payrollRecords: StaffPayrollRecord[];
 }
 
 function normalizePhone10(phone: string): string {
@@ -2355,6 +2357,7 @@ function loadState(): MallStoreState {
             ),
         staffAttendanceLogs: Array.isArray(parsed.staffAttendanceLogs) ? parsed.staffAttendanceLogs : [],
         jobApplications: Array.isArray(parsed.jobApplications) ? parsed.jobApplications : [],
+        payrollRecords: Array.isArray(parsed.payrollRecords) ? parsed.payrollRecords : [],
       };
     }
   } catch {
@@ -2393,6 +2396,7 @@ function loadState(): MallStoreState {
     registeredCustomers: [],
     staffAttendanceLogs: [],
     jobApplications: [],
+    payrollRecords: [],
   };
 }
 
@@ -2741,6 +2745,20 @@ FirebaseSyncService.init({
     );
     saveAndNotify();
   },
+  onCloudPayrollRecords(cloudRecords) {
+    if (!cloudRecords) return;
+    const map = new Map<string, StaffPayrollRecord>(
+      (state.payrollRecords || []).map((r) => [r.payrollId, r])
+    );
+    cloudRecords.forEach((cr) => {
+      map.set(cr.payrollId, cr);
+    });
+    state.payrollRecords = Array.from(map.values()).sort((a, b) => {
+      if (a.monthKey !== b.monthKey) return b.monthKey.localeCompare(a.monthKey);
+      return a.staffName.localeCompare(b.staffName);
+    });
+    saveAndNotify();
+  },
 });
 
 export const MallStore = {
@@ -2789,6 +2807,7 @@ export const MallStore = {
       registeredCustomers: [],
       staffAttendanceLogs: [],
       jobApplications: [],
+      payrollRecords: [],
     };
     saveAndNotify();
   },
@@ -8125,4 +8144,77 @@ export const MallStore = {
     void FirebaseSyncService.syncUpdateJobApplicationToCloud(updated);
     return { success: true, application: updated };
   },
+
+  // =========================================================================
+  // STAFF MONTHLY SALARY & PAYROLL SLIP ENGINE
+  // =========================================================================
+  updateStaffMonthlySalary(
+    staffUserId: string,
+    monthlyBasicSalary: number
+  ): { success: boolean; error?: string } {
+    const safeSalary = Math.max(0, Math.min(500000, Math.round(Number(monthlyBasicSalary || 0))));
+    const idx = state.staffUsers.findIndex((s) => s.userId === staffUserId);
+    if (idx === -1) {
+      return { success: false, error: 'स्टाफ रिकॉर्ड नहीं मिला।' };
+    }
+    const updatedStaff: StaffUser = {
+      ...state.staffUsers[idx],
+      monthlyBasicSalary: safeSalary,
+    };
+    state.staffUsers = state.staffUsers.map((s) => (s.userId === staffUserId ? updatedStaff : s));
+    saveAndNotify();
+    void FirebaseSyncService.syncStaffUserToCloud(updatedStaff);
+    return { success: true };
+  },
+
+  upsertPayrollRecord(
+    record: StaffPayrollRecord,
+    notifyStaffOnPaid = true
+  ): { success: boolean; record: StaffPayrollRecord } {
+    const nowIso = new Date().toISOString();
+    const prev = (state.payrollRecords || []).find((r) => r.payrollId === record.payrollId);
+    const normalized: StaffPayrollRecord = {
+      ...record,
+      createdAt: prev?.createdAt || record.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const exists = Boolean(prev);
+    state.payrollRecords = exists
+      ? (state.payrollRecords || []).map((r) => (r.payrollId === normalized.payrollId ? normalized : r))
+      : [normalized, ...(state.payrollRecords || [])];
+
+    // Also remember monthlyBasicSalary on the matching staff profile for next month's auto-generation
+    const staffIdx = state.staffUsers.findIndex((s) => s.userId === normalized.staffUserId);
+    if (staffIdx !== -1 && normalized.monthlyBasicSalary > 0) {
+      const st = state.staffUsers[staffIdx];
+      if (st.monthlyBasicSalary !== normalized.monthlyBasicSalary) {
+        const updatedStaff: StaffUser = { ...st, monthlyBasicSalary: normalized.monthlyBasicSalary };
+        state.staffUsers = state.staffUsers.map((s) => (s.userId === st.userId ? updatedStaff : s));
+        void FirebaseSyncService.syncStaffUserToCloud(updatedStaff);
+      }
+    }
+
+    saveAndNotify();
+    void FirebaseSyncService.syncPayrollRecordToCloud(normalized);
+
+    if (notifyStaffOnPaid && normalized.status === 'Paid' && prev?.status !== 'Paid') {
+      MallStore.triggerWhatsApp(
+        normalized.staffPhone,
+        normalized.staffName,
+        `💰 [Dashly Super Mall सैलरी स्लिप] माह: ${normalized.monthKey} | स्लिप नं: ${normalized.slipNumber} | कुल नेट सैलरी: ₹${normalized.netPayableSalary.toLocaleString('en-IN')} (${normalized.paymentMethod || 'CASH'}) सफलतापूर्वक जारी की गई।`,
+        'ESCROW_RELEASE'
+      );
+    }
+
+    return { success: true, record: normalized };
+  },
+
+  deletePayrollRecord(payrollId: string): { success: boolean } {
+    state.payrollRecords = (state.payrollRecords || []).filter((r) => r.payrollId !== payrollId);
+    saveAndNotify();
+    void FirebaseSyncService.deletePayrollRecordInCloud(payrollId);
+    return { success: true };
+  },
 };
+

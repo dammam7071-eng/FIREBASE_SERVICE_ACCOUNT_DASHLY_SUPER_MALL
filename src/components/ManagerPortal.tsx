@@ -35,6 +35,7 @@ import {
   Cloud,
   Mail,
   GraduationCap,
+  IndianRupee,
 } from 'lucide-react';
 import {
   User,
@@ -66,6 +67,7 @@ import { useLanguage } from '../services/languageContext';
 import { ReturnRadarSlaPanel } from './ReturnRadarSlaPanel';
 import { WarehouseAttendanceKiosk } from './WarehouseAttendanceKiosk';
 import { CareersAdminPanel } from './CareersAdminPanel';
+import { StaffPayrollPanel } from './StaffPayrollPanel';
 
 interface ManagerPortalProps {
   users: User[];
@@ -104,6 +106,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     | 'riders'
     | 'staff_team'
     | 'attendance'
+    | 'payroll'
     | 'careers_hr'
     | 'settings'
     | 'moderation'
@@ -735,6 +738,17 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           <span>{isHindi ? '📸 फेस अटेंडेंस' : '📸 Face Attendance'}</span>
         </button>
         <button
+          onClick={() => setActiveTab('payroll')}
+          className={`px-4 py-2 font-bold rounded-xl transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            activeTab === 'payroll'
+              ? 'bg-emerald-800 text-white shadow-xs border border-emerald-900'
+              : 'bg-emerald-50 border border-emerald-300 text-emerald-950 hover:bg-emerald-100'
+          }`}
+        >
+          <IndianRupee className="w-3.5 h-3.5" />
+          <span>{isHindi ? 'सैलरी व पेरोल' : 'Salary & Payroll'}</span>
+        </button>
+        <button
           onClick={() => setActiveTab('careers_hr')}
           className={`px-4 py-2 font-bold rounded-xl transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'careers_hr'
@@ -766,6 +780,20 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           defaultBranchId={effectiveBranch}
           lockBranch={true}
           defaultView="register"
+        />
+      )}
+
+      {/* TAB: BRANCH / GLOBAL STAFF SALARY & PAYROLL SLIPS */}
+      {activeTab === 'payroll' && (
+        <StaffPayrollPanel
+          staffUsers={MallStore.getState().staffUsers}
+          riders={users.filter((u) => u.role === 'RiderApp')}
+          attendanceLogs={MallStore.getState().staffAttendanceLogs || []}
+          payrollRecords={MallStore.getState().payrollRecords || []}
+          branchScope={isGlobalManagerActor ? 'ALL' : effectiveBranch}
+          canEdit={isGlobalManagerActor}
+          isMasterAdmin={currentStaffUser?.role === 'MasterAdmin'}
+          actorName={currentStaffUser?.name || 'General Manager'}
         />
       )}
 

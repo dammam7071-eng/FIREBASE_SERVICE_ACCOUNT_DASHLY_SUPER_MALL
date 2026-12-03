@@ -294,7 +294,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'userId', 'name', 'phone', 'email', 'password', 'role',
           'customRoleTitle', 'requiresPortalLogin', 'shiftTiming',
-          'addedBy', 'branchId', 'status', 'createdAt', 'updatedAt'
+          'addedBy', 'branchId', 'status', 'monthlyBasicSalary',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.userId)
         && data.userId == staffId
@@ -309,6 +310,7 @@ service cloud.firestore {
         && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 120))
         && data.branchId is string && data.branchId in ['Banswara', 'Sagwara', 'Dungarpur', 'ALL']
         && data.status is string && data.status in ['active', 'blocked']
+        && (!('monthlyBasicSalary' in data) || (data.monthlyBasicSalary is number && data.monthlyBasicSalary >= 0 && data.monthlyBasicSalary <= 500000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -379,6 +381,57 @@ service cloud.firestore {
         && (!('certificateNumber' in data) || (data.certificateNumber is string && data.certificateNumber.size() <= 64))
         && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 32))
         && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffPayroll(data, payrollId) {
+      return data.keys().hasAll([
+          'payrollId', 'monthKey', 'slipNumber', 'staffUserId', 'staffName',
+          'staffPhone', 'staffRole', 'branchId', 'monthlyBasicSalary',
+          'totalDaysInMonth', 'paidOffDays', 'presentDays', 'lateDays',
+          'totalHoursWorked', 'payableDays', 'earnedBasic', 'overtimeBonus',
+          'advanceDeduction', 'lateOtherDeduction', 'netPayableSalary',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'payrollId', 'monthKey', 'slipNumber', 'staffUserId', 'staffName',
+          'staffPhone', 'staffRole', 'branchId', 'monthlyBasicSalary',
+          'totalDaysInMonth', 'paidOffDays', 'presentDays', 'lateDays',
+          'totalHoursWorked', 'payableDays', 'earnedBasic', 'overtimeBonus',
+          'advanceDeduction', 'lateOtherDeduction', 'netPayableSalary',
+          'status', 'paymentMethod', 'paymentReference', 'paidAt', 'paidBy',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.payrollId)
+        && data.payrollId.size() >= 6
+        && data.payrollId == payrollId
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$')
+        && data.slipNumber is string && data.slipNumber.size() >= 4 && data.slipNumber.size() <= 64 && data.slipNumber.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.staffUserId)
+        && data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 120
+        && data.staffPhone is string && data.staffPhone.size() >= 10 && data.staffPhone.size() <= 24 && data.staffPhone.matches('^[0-9+\\-\\s]+$')
+        && data.staffRole is string && data.staffRole.size() >= 2 && data.staffRole.size() <= 80
+        && data.branchId is string && data.branchId in ['Banswara', 'Sagwara', 'Dungarpur', 'ALL']
+        && data.monthlyBasicSalary is number && data.monthlyBasicSalary >= 0 && data.monthlyBasicSalary <= 500000
+        && data.totalDaysInMonth is number && data.totalDaysInMonth >= 28 && data.totalDaysInMonth <= 31
+        && data.paidOffDays is number && data.paidOffDays >= 0 && data.paidOffDays <= data.totalDaysInMonth
+        && data.presentDays is number && data.presentDays >= 0 && data.presentDays <= data.totalDaysInMonth
+        && data.lateDays is number && data.lateDays >= 0 && data.lateDays <= data.totalDaysInMonth
+        && data.totalHoursWorked is number && data.totalHoursWorked >= 0 && data.totalHoursWorked <= 744
+        && data.payableDays is number && data.payableDays >= 0 && data.payableDays <= data.totalDaysInMonth
+        && data.earnedBasic is number && data.earnedBasic >= 0 && data.earnedBasic <= data.monthlyBasicSalary
+        && data.overtimeBonus is number && data.overtimeBonus >= 0 && data.overtimeBonus <= 200000
+        && data.advanceDeduction is number && data.advanceDeduction >= 0 && data.advanceDeduction <= 500000
+        && data.lateOtherDeduction is number && data.lateOtherDeduction >= 0 && data.lateOtherDeduction <= 200000
+        && data.netPayableSalary is number && data.netPayableSalary >= 0 && data.netPayableSalary <= (data.earnedBasic + data.overtimeBonus)
+        && data.status is string && data.status in ['Draft', 'Paid']
+        && (data.status == 'Draft' || ('paymentMethod' in data && data.paymentMethod is string && data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER']))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER']))
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
+        && (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 48))
+        && (!('paidBy' in data) || (data.paidBy is string && data.paidBy.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -792,6 +845,54 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(applicationId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 10. Monthly Staff Payroll & Salary Slips (Anti-Self-Approval & Math-Verified)
+    // -----------------------------------------------------------------------
+    match /staff_payroll/{payrollId} {
+      allow get: if isValidId(payrollId) && (
+        isGlobalManager()
+        || (isBranchManagerCloud() && existing().branchId == cloudStaffData().branchId)
+      );
+      allow list: if isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && cloudStaffData().role in ['MasterAdmin', 'GeneralManager'] && cloudStaffData().branchId == 'ALL')
+        || (isBranchManagerCloud() && resource.data.branchId == cloudStaffData().branchId);
+
+      allow create: if isValidId(payrollId)
+        && isValidStaffPayroll(incoming(), payrollId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isGlobalManager()
+            && incoming().staffUserId != cloudStaffData().staffUserId
+            && !(incoming().staffRole in ['MasterAdmin', 'GeneralManager'])
+          )
+        );
+
+      allow update: if isValidId(payrollId)
+        && isValidStaffPayroll(incoming(), payrollId)
+        && incoming().payrollId == existing().payrollId
+        && incoming().slipNumber == existing().slipNumber
+        && incoming().staffUserId == existing().staffUserId
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isGlobalManager()
+            && existing().status == 'Draft'
+            && incoming().branchId == existing().branchId
+            && existing().staffUserId != cloudStaffData().staffUserId
+            && !(existing().staffRole in ['MasterAdmin', 'GeneralManager'])
+            && !(incoming().staffRole in ['MasterAdmin', 'GeneralManager'])
+          )
+        );
+
+      allow delete: if isValidId(payrollId) && isAdmin();
     }
   }
 }
