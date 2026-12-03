@@ -34,7 +34,7 @@ const CATEGORY_META: Record<
 > = {
   ClothingApparel: { labelHi: 'कपड़े / पैंट-शर्ट-जूते', icon: '👕' },
   BeautyCare: { labelHi: 'ब्यूटी व शैम्पू', icon: '🧴' },
-  DailyNeeds: { labelHi: 'किराना / डेली नीड्स', icon: '🛒' },
+  DailyNeeds: { labelHi: 'डेली नीड्स (दैनिक ज़रूरतें)', icon: '🛍️' },
   MobileAccessories: { labelHi: 'मोबाइल एक्सेसरीज़', icon: '📱' },
   ToysGames: { labelHi: 'खिलौने व गेम्स', icon: '🧸' },
   GiftingDecor: { labelHi: 'गिफ्ट व सजावट', icon: '🎁' },
@@ -395,7 +395,7 @@ export const DashlyWarehouseStockRegister: React.FC<DashlyWarehouseStockRegister
               {scopeTitle}
             </h3>
             <p className="text-xs text-slate-500">
-              हर एक आइटम (पैंट, शर्ट, जूते, शैम्पू, पाउडर, किराना आदि) की लाइव गिनती, बॉक्स नंबर (#), बारकोड, रैक लोकेशन व स्टॉक वैल्यू।
+              हर एक आइटम (पैंट, शर्ट, जूते, शैम्पू, पाउडर, डेली नीड्स आदि) की लाइव गिनती, बॉक्स नंबर (#), बारकोड, रैक लोकेशन व स्टॉक वैल्यू।
             </p>
           </div>
 

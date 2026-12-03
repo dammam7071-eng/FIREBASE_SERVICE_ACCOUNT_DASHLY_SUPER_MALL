@@ -84,7 +84,7 @@ const DICTIONARY: Record<string, { hi: string; en: string }> = {
   'ven.walletPayouts': { hi: 'वॉलेट व बैंक पेआउट्स', en: 'Wallet Balance & Bank Payouts' },
 
   // Customer Portal
-  'cust.searchPlaceholder': { hi: 'किराना, नाश्ता, फल, इलेक्ट्रॉनिक्स खोजें...', en: 'Search grocery, snacks, beauty, electronics...' },
+  'cust.searchPlaceholder': { hi: 'डेली नीड्स, नाश्ता, फैशन, इलेक्ट्रॉनिक्स खोजें...', en: 'Search daily needs, snacks, fashion, electronics...' },
   'cust.instantDelivery': { hi: '30 मिनट डिलीवरी', en: '30 Mins Delivery' },
   'cust.riderMovingLive': { hi: 'स्कूटर राइडर लाइव डिलीवरी पर है', en: 'Scooter Rider Live on Delivery' },
   'cust.addToCart': { hi: 'कार्ट में जोड़ें', en: 'Add to Cart' },

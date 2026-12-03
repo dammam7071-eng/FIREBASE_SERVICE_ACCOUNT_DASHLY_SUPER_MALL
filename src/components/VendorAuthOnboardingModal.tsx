@@ -576,7 +576,7 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
                   <input
                     type="text"
                     required
-                    placeholder="उदा. श्री सांवरिया सेठ किराना"
+                    placeholder="उदा. श्री सांवरिया सेठ जनरल स्टोर"
                     value={shopName}
                     onChange={(e) => setShopName(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
@@ -706,7 +706,7 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
                     onChange={(e) => setCategory(e.target.value as ProductCategory)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none"
                   >
-                    <option value="DailyNeeds">Daily Needs (दैनिक किराना)</option>
+                    <option value="DailyNeeds">Daily Needs (दैनिक ज़रूरतें)</option>
                     <option value="HotSnacks">🔥 Hot Snacks (समोसा, कचौरी, पोहा)</option>
                     <option value="SweetsMithai">🍯 Sweets & Mithai (मिठाई हलवाई)</option>
                     <option value="MobileAccessories">📱 Mobile Accessories (मोबाइल)</option>
@@ -832,7 +832,7 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
               <div className="p-3.5 bg-blue-50/60 rounded-xl border border-blue-200 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-bold text-blue-950 text-xs">
-                    🍽️ FSSAI नंबर (ऐच्छिक / Optional — नाश्ता, मिठाई व किराना हेतु)
+                    🍽️ FSSAI नंबर (ऐच्छिक / Optional — नाश्ता, मिठाई व खाद्य उत्पाद हेतु)
                   </span>
                   <span className="text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded border border-emerald-200">
                     अभी खाली छोड़ सकते हैं
