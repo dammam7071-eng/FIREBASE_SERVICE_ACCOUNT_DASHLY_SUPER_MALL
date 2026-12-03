@@ -1,8 +1,9 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { Copy, Check, X, ShieldCheck, Smartphone, Crown, Truck, Store, Lock, Camera } from 'lucide-react';
+import { Copy, Check, X, ShieldCheck, Smartphone, Crown, Truck, Store, Lock, Camera, GraduationCap } from 'lucide-react';
 import { Navbar, UrlPortalScope } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { MallStore, BRANCHES, BRAND_LOGO_IMAGE, isSandboxPreviewHost } from './services/store';
+import { FirebaseSyncService } from './services/firebaseSync';
 import { PortalMode, Order, StaffUser } from './types';
 import { LanguageProvider } from './services/languageContext';
 
@@ -47,6 +48,9 @@ const WhatsAppDrawer = lazy(() =>
 );
 const PrivacyPolicyModal = lazy(() =>
   import('./components/PrivacyPolicyModal').then((m) => ({ default: m.PrivacyPolicyModal }))
+);
+const CareersApplyModal = lazy(() =>
+  import('./components/CareersApplyModal').then((m) => ({ default: m.CareersApplyModal }))
 );
 
 function resolveInitialScopeAndMode(): { scope: UrlPortalScope; initialMode: PortalMode } {
@@ -133,6 +137,12 @@ export default function App() {
   const [isStaffLoginOpen, setIsStaffLoginOpen] = useState(false);
   const [isShareLinksOpen, setIsShareLinksOpen] = useState(false);
   const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false);
+  const [isCareersModalOpen, setIsCareersModalOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const m = (new URLSearchParams(window.location.search).get('mode') || '').toLowerCase().trim();
+    return m === 'careers' || m === 'jobs' || m === 'internship';
+  });
+  const [cloudSession, setCloudSession] = useState(() => FirebaseSyncService.getSession());
   const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<Order | null>(null);
   const [cartCount, setCartCount] = useState(0);
@@ -148,13 +158,17 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to central store updates
+  // Subscribe to central store updates & Firebase cloud session
   useEffect(() => {
-    const unsubscribe = MallStore.subscribe(() => {
+    const unsubscribeStore = MallStore.subscribe(() => {
       setStoreState({ ...MallStore.getState() });
     });
+    const unsubscribeCloud = FirebaseSyncService.subscribeSession((sess) => {
+      setCloudSession(sess);
+    });
     return () => {
-      unsubscribe();
+      unsubscribeStore();
+      unsubscribeCloud();
     };
   }, []);
 
@@ -253,6 +267,7 @@ export default function App() {
         onOpenCart={() => setIsCartDrawerOpen(true)}
         currentStaffUser={storeState.currentStaffUser}
         onOpenStaffLogin={() => setIsStaffLoginOpen(true)}
+        onOpenCareers={() => setIsCareersModalOpen(true)}
       />
 
       {/* Main Portal View Routing with Lazy Code Splitting */}
@@ -457,6 +472,14 @@ export default function App() {
             <div className="pt-1 flex items-center justify-center sm:justify-end gap-2 flex-wrap">
               <button
                 type="button"
+                onClick={() => setIsCareersModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-emerald-950 text-[11px] font-black shadow-sm transition-colors cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-emerald-950" />
+                <span>🎓 नौकरी व इंटर्नशिप (3/6/12 माह) अप्लाई करें</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setIsPrivacyPolicyOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-amber-300/40 text-amber-200 text-[10px] font-bold transition-colors cursor-pointer"
               >
@@ -517,6 +540,16 @@ export default function App() {
             onClose={() => setIsPrivacyPolicyOpen(false)}
             branchSetting={branchSetting}
             customerProfile={storeState.customerProfile}
+          />
+        )}
+
+        {isCareersModalOpen && (
+          <CareersApplyModal
+            isOpen={isCareersModalOpen}
+            onClose={() => setIsCareersModalOpen(false)}
+            defaultBranchId={storeState.selectedBranchId}
+            jobApplications={storeState.jobApplications || []}
+            cloudSession={cloudSession}
           />
         )}
       </Suspense>
@@ -581,6 +614,14 @@ export default function App() {
                     suffix: '?mode=attendance',
                     icon: <Camera className="w-4 h-4 text-teal-700 shrink-0" />,
                     boxCls: 'bg-teal-50 border-teal-200',
+                  },
+                  {
+                    key: 'careers',
+                    title: '🎓 नौकरी व इंटर्नशिप (3/6/12 माह) अप्लाई लिंक',
+                    desc: 'कॉलेज छात्रों व नौकरी के उम्मीदवारों को WhatsApp पर भेजें — सीधे आवेदन फॉर्म खुलेगा।',
+                    suffix: '?mode=careers',
+                    icon: <GraduationCap className="w-4 h-4 text-amber-700 shrink-0" />,
+                    boxCls: 'bg-amber-50 border-amber-300',
                   },
                 ].map((item) => {
                   const baseOrigin =

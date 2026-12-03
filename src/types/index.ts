@@ -798,3 +798,87 @@ export interface StaffAttendanceRecord {
   isLate: boolean;
   status: 'Present_OnDuty' | 'Checked_Out';
 }
+
+export type JobApplicationType = 'FullTimeJob' | 'Internship';
+
+export type JobPositionRole =
+  | 'GeneralManager'
+  | 'BranchManager'
+  | 'BranchSupervisor'
+  | 'WarehouseStaff'
+  | 'CashierAccountant'
+  | 'CustomerSupport'
+  | 'PackingBoy'
+  | 'DeliveryRider'
+  | 'OperationsIntern'
+  | 'MarketingSalesIntern'
+  | 'AccountsFinanceIntern'
+  | 'ITTechIntern';
+
+export type InternshipDuration = 'None' | '3_Months' | '6_Months' | '12_Months';
+
+export type JobApplicationStatus =
+  | 'New'
+  | 'Interview_Scheduled'
+  | 'Selected'
+  | 'Joined'
+  | 'Completed_Certified'
+  | 'Rejected';
+
+export interface JobApplication {
+  applicationId: string; // e.g. 'APP-2026-4821'
+  ownerUid: string; // Applicant Firebase Auth UID (or local fallback ID)
+  applicationType: JobApplicationType;
+  positionRole: JobPositionRole;
+  internshipDuration: InternshipDuration;
+  branchId: string; // 'Banswara' | 'Sagwara' | 'Dungarpur' | 'ALL'
+  applicantName: string;
+  phone: string;
+  email?: string;
+  cityAddress: string;
+  education: string;
+  experienceSummary?: string;
+  expectedSalaryOrStipend?: string;
+  status: JobApplicationStatus;
+  interviewNote?: string;
+  certificateNumber?: string; // e.g. 'CERT-DASHLY-2026-1042'
+  startDate?: string; // 'YYYY-MM-DD'
+  endDate?: string; // 'YYYY-MM-DD'
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export const JOB_POSITION_OPTIONS: {
+  value: JobPositionRole;
+  type: JobApplicationType;
+  labelHi: string;
+  labelEn: string;
+  emoji: string;
+  mappedStaffRole?: Exclude<StaffRole, 'MasterAdmin'>;
+}[] = [
+  { value: 'GeneralManager', type: 'FullTimeJob', labelHi: 'जनरल मैनेजर (सभी 3 शाखाएं)', labelEn: 'General Manager', emoji: '🏅', mappedStaffRole: 'GeneralManager' },
+  { value: 'BranchManager', type: 'FullTimeJob', labelHi: 'ब्रांच मैनेजर (Branch Manager)', labelEn: 'Branch Manager', emoji: '👔', mappedStaffRole: 'BranchManager' },
+  { value: 'BranchSupervisor', type: 'FullTimeJob', labelHi: 'ब्रांच सुपरवाइजर (Supervisor)', labelEn: 'Branch Supervisor', emoji: '📋', mappedStaffRole: 'BranchSupervisor' },
+  { value: 'WarehouseStaff', type: 'FullTimeJob', labelHi: 'वेयरहाउस इनचार्ज / स्टोर स्टाफ', labelEn: 'Warehouse Staff', emoji: '📦', mappedStaffRole: 'WarehouseStaff' },
+  { value: 'CashierAccountant', type: 'FullTimeJob', labelHi: 'कैशियर / अकाउंटेंट', labelEn: 'Cashier / Accountant', emoji: '💰', mappedStaffRole: 'CashierAccountant' },
+  { value: 'CustomerSupport', type: 'FullTimeJob', labelHi: 'कस्टमर सपोर्ट / कॉल ऑपरेटर', labelEn: 'Customer Support', emoji: '🎧', mappedStaffRole: 'CustomerSupport' },
+  { value: 'PackingBoy', type: 'FullTimeJob', labelHi: 'पैकिंग बॉय / ऑर्डर पिकर', labelEn: 'Packing Boy / Picker', emoji: '🛍️', mappedStaffRole: 'PackingBoy' },
+  { value: 'DeliveryRider', type: 'FullTimeJob', labelHi: 'डिलीवरी राइडर / बाइकर', labelEn: 'Delivery Rider', emoji: '🛵', mappedStaffRole: 'Custom' },
+  { value: 'OperationsIntern', type: 'Internship', labelHi: 'रिटेल व वेयरहाउस ऑपरेशंस इंटर्न', labelEn: 'Retail & Warehouse Operations Intern', emoji: '🎓', mappedStaffRole: 'WarehouseStaff' },
+  { value: 'MarketingSalesIntern', type: 'Internship', labelHi: 'मार्केटिंग, सेल्स व लोकल ग्रोथ इंटर्न', labelEn: 'Marketing & Sales Intern', emoji: '📣', mappedStaffRole: 'CustomerSupport' },
+  { value: 'AccountsFinanceIntern', type: 'Internship', labelHi: 'अकाउंट्स, GST बिलिंग व फाइनेंस इंटर्न', labelEn: 'Accounts & Finance Intern', emoji: '📊', mappedStaffRole: 'CashierAccountant' },
+  { value: 'ITTechIntern', type: 'Internship', labelHi: 'IT, ई-कॉमर्स व ऐप ऑपरेशंस इंटर्न', labelEn: 'IT & E-Commerce Operations Intern', emoji: '💻', mappedStaffRole: 'CustomerSupport' },
+];
+
+export const INTERNSHIP_DURATION_OPTIONS: {
+  value: Exclude<InternshipDuration, 'None'>;
+  months: number;
+  labelHi: string;
+  labelEn: string;
+  highlightHi: string;
+}[] = [
+  { value: '3_Months', months: 3, labelHi: '3 महीने की इंटर्नशिप', labelEn: '3 Months Internship', highlightHi: 'बेसिक रिटेल व स्टोर ट्रेनिंग + सर्टिफिकेट' },
+  { value: '6_Months', months: 6, labelHi: '6 महीने की इंटर्नशिप', labelEn: '6 Months Internship', highlightHi: 'लाइव हब मैनेजमेंट, बिलिंग व टीम ट्रेनिंग' },
+  { value: '12_Months', months: 12, labelHi: '1 साल (12 महीने) की इंटर्नशिप', labelEn: '1 Year (12 Months) Internship', highlightHi: 'मैनेजमेंट ट्रेनी प्रोग्राम + फुल-टाइम नौकरी का मौका' },
+];
+

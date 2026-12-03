@@ -34,6 +34,7 @@ import {
   Camera,
   Cloud,
   Mail,
+  GraduationCap,
 } from 'lucide-react';
 import {
   User,
@@ -64,6 +65,7 @@ import { isHashedCredential } from '../utils/security';
 import { useLanguage } from '../services/languageContext';
 import { ReturnRadarSlaPanel } from './ReturnRadarSlaPanel';
 import { WarehouseAttendanceKiosk } from './WarehouseAttendanceKiosk';
+import { CareersAdminPanel } from './CareersAdminPanel';
 
 interface ManagerPortalProps {
   users: User[];
@@ -102,6 +104,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     | 'riders'
     | 'staff_team'
     | 'attendance'
+    | 'careers_hr'
     | 'settings'
     | 'moderation'
     | 'password'
@@ -732,6 +735,17 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           <span>{isHindi ? '📸 फेस अटेंडेंस' : '📸 Face Attendance'}</span>
         </button>
         <button
+          onClick={() => setActiveTab('careers_hr')}
+          className={`px-4 py-2 font-bold rounded-xl transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            activeTab === 'careers_hr'
+              ? 'bg-amber-500 text-slate-950 shadow-xs border border-amber-600'
+              : 'bg-amber-50 border border-amber-300 text-amber-950 hover:bg-amber-100'
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5" />
+          <span>{isHindi ? '🎓 भर्ती व इंटर्नशिप' : '🎓 Jobs & Internships'}</span>
+        </button>
+        <button
           onClick={() => setActiveTab('password')}
           className={`px-4 py-2 font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
             activeTab === 'password'
@@ -752,6 +766,19 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           defaultBranchId={effectiveBranch}
           lockBranch={true}
           defaultView="register"
+        />
+      )}
+
+      {/* TAB: BRANCH / GLOBAL CAREERS & INTERNSHIP APPLICATIONS */}
+      {activeTab === 'careers_hr' && (
+        <CareersAdminPanel
+          applications={MallStore.getState().jobApplications || []}
+          branchScope={
+            currentStaffUser?.role === 'GeneralManager' ||
+            currentStaffUser?.role === 'MasterAdmin'
+              ? 'ALL'
+              : effectiveBranch
+          }
         />
       )}
 

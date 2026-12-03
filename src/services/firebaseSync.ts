@@ -29,6 +29,11 @@ import {
 } from '../firebase';
 import {
   CustomerProfile,
+  InternshipDuration,
+  JobApplication,
+  JobApplicationStatus,
+  JobApplicationType,
+  JobPositionRole,
   Order,
   OrderStatus,
   Product,
@@ -82,6 +87,7 @@ export interface CloudSessionState {
   cloudStoreHoursCount: number;
   cloudOrderCount: number;
   cloudCustomerCount: number;
+  cloudJobAppCount: number;
 }
 
 export interface CloudPullHandlers {
@@ -95,6 +101,7 @@ export interface CloudPullHandlers {
   onCloudStaffRoster?: (staff: StaffUser[]) => void;
   onCloudAttendanceLogs?: (logs: StaffAttendanceRecord[]) => void;
   onCloudStaffAccessResolved?: (access: CloudStaffAccessInfo | null) => void;
+  onCloudJobApplications?: (apps: JobApplication[]) => void;
 }
 
 export interface CloudSyncedOrderPatch {
@@ -208,6 +215,7 @@ let currentSession: CloudSessionState = {
   cloudStoreHoursCount: 0,
   cloudOrderCount: 0,
   cloudCustomerCount: 0,
+  cloudJobAppCount: 0,
 };
 
 function isGlobalCloudManager(): boolean {
@@ -896,6 +904,58 @@ function attachAuthenticatedPrivateListeners(
       }
     )
   );
+
+  // 4. Job & Internship Applications Listener (Global Managers all; Branch Managers own hub; Verified Applicant own uid)
+  const jobAppsPath = 'job_applications';
+  const jobAppsQuery = isGlobalMgr
+    ? collection(db, jobAppsPath)
+    : isBranchMgr && staffBranch
+    ? query(collection(db, jobAppsPath), where('branchId', '==', staffBranch))
+    : query(collection(db, jobAppsPath), where('ownerUid', '==', uid));
+
+  activeUnsubs.push(
+    onSnapshot(
+      jobAppsQuery,
+      (snap) => {
+        currentSession.cloudJobAppCount = snap.size;
+        const apps: JobApplication[] = snap.docs.map((d) => {
+          const raw = d.data();
+          const rawBranch = String(raw.branchId || 'Banswara');
+          return {
+            applicationId: String(raw.applicationId || d.id),
+            ownerUid: String(raw.ownerUid || uid),
+            applicationType:
+              raw.applicationType === 'Internship' ? 'Internship' : ('FullTimeJob' as JobApplicationType),
+            positionRole: (raw.positionRole as JobPositionRole) || 'BranchSupervisor',
+            internshipDuration: (raw.internshipDuration as InternshipDuration) || 'None',
+            branchId: rawBranch === 'ALL' ? 'ALL' : sanitizeBranchId(rawBranch),
+            applicantName: String(raw.applicantName || 'Applicant'),
+            phone: String(raw.phone || ''),
+            email: raw.email ? String(raw.email) : undefined,
+            cityAddress: String(raw.cityAddress || ''),
+            education: String(raw.education || ''),
+            experienceSummary: raw.experienceSummary ? String(raw.experienceSummary) : undefined,
+            expectedSalaryOrStipend: raw.expectedSalaryOrStipend
+              ? String(raw.expectedSalaryOrStipend)
+              : undefined,
+            status: (raw.status as JobApplicationStatus) || 'New',
+            interviewNote: raw.interviewNote ? String(raw.interviewNote) : undefined,
+            certificateNumber: raw.certificateNumber ? String(raw.certificateNumber) : undefined,
+            startDate: raw.startDate ? String(raw.startDate) : undefined,
+            endDate: raw.endDate ? String(raw.endDate) : undefined,
+            createdAt: tsToIso(raw.createdAt),
+            updatedAt: tsToIso(raw.updatedAt),
+          };
+        });
+        pullHandlers?.onCloudJobApplications?.(apps);
+        currentSession.lastSyncedAt = new Date().toISOString();
+        notifySessionListeners();
+      },
+      (error) => {
+        console.warn('Job applications snapshot notice:', error.message);
+      }
+    )
+  );
 }
 
 export const FirebaseSyncService = {
@@ -958,6 +1018,7 @@ export const FirebaseSyncService = {
           isSyncing: false,
           cloudOrderCount: 0,
           cloudCustomerCount: 0,
+          cloudJobAppCount: 0,
         };
         notifySessionListeners();
         pullHandlers?.onCloudStaffAccessResolved?.(null);
@@ -1607,6 +1668,122 @@ export const FirebaseSyncService = {
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async syncCreateJobApplicationToCloud(
+    app: JobApplication
+  ): Promise<{ synced: boolean; error?: string }> {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) {
+      return {
+        synced: false,
+        error: 'क्लाउड सेव के लिए Google वेरिफिकेशन आवश्यक है।',
+      };
+    }
+
+    const applicationId = sanitizeId(app.applicationId, `APP-${Date.now()}`);
+    const ownerUid = sanitizeId(user.uid);
+    const path = `job_applications/${applicationId}`;
+    const rawPhone = String(app.phone || '')
+      .replace(/[^0-9+\-\s]/g, '')
+      .trim()
+      .slice(0, 24);
+    const validPhone = rawPhone.length >= 10 ? rawPhone : '9414000000';
+    const validName = clampStr(app.applicantName, 120, 'Applicant');
+    const validCity = clampStr(app.cityAddress, 240, 'Banswara');
+    const validEdu = clampStr(app.education, 160, '12th Pass');
+
+    const payload: Record<string, unknown> = {
+      applicationId: applicationId.length >= 4 ? applicationId : `APP_${applicationId}`,
+      ownerUid,
+      applicationType: app.applicationType === 'Internship' ? 'Internship' : 'FullTimeJob',
+      positionRole: app.positionRole,
+      internshipDuration:
+        app.applicationType === 'Internship'
+          ? app.internshipDuration === '3_Months' ||
+            app.internshipDuration === '6_Months' ||
+            app.internshipDuration === '12_Months'
+            ? app.internshipDuration
+            : '3_Months'
+          : 'None',
+      branchId: sanitizeCloudBranchId(app.branchId),
+      applicantName: validName.length >= 2 ? validName : 'Dashly Applicant',
+      phone: validPhone,
+      cityAddress: validCity.length >= 2 ? validCity : 'Banswara, Rajasthan',
+      education: validEdu.length >= 2 ? validEdu : '12th Pass',
+      status: 'New',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (app.email && app.email.trim()) {
+      payload.email = clampStr(app.email, 160);
+    } else if (user.email) {
+      payload.email = clampStr(user.email, 160);
+    }
+    if (app.experienceSummary && app.experienceSummary.trim()) {
+      payload.experienceSummary = clampStr(app.experienceSummary, 600);
+    }
+    if (app.expectedSalaryOrStipend && app.expectedSalaryOrStipend.trim()) {
+      payload.expectedSalaryOrStipend = clampStr(app.expectedSalaryOrStipend, 64);
+    }
+
+    try {
+      await setDoc(doc(db, 'job_applications', String(payload.applicationId)), payload);
+      return { synced: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`Job application cloud sync notice (${path}):`, msg);
+      return { synced: false, error: msg };
+    }
+  },
+
+  async syncUpdateJobApplicationToCloud(
+    app: JobApplication
+  ): Promise<{ synced: boolean; error?: string }> {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) {
+      return { synced: false, error: 'Google साइन-इन सक्रिय नहीं है।' };
+    }
+    const isGlobalMgr = isGlobalCloudManager();
+    const access = currentSession.cloudStaffAccess;
+    const isOwnBranchMgr = Boolean(
+      access &&
+        access.status === 'active' &&
+        access.role === 'BranchManager' &&
+        access.branchId === app.branchId
+    );
+    if (!isGlobalMgr && !isOwnBranchMgr) {
+      return { synced: false, error: 'क्लाउड अपडेट की अनुमति केवल Admin/Manager को है।' };
+    }
+
+    const applicationId = sanitizeId(app.applicationId);
+    const path = `job_applications/${applicationId}`;
+    const patch: Record<string, unknown> = {
+      status: app.status,
+      updatedAt: serverTimestamp(),
+    };
+    if (app.interviewNote !== undefined) {
+      patch.interviewNote = clampStr(app.interviewNote, 300);
+    }
+    if (app.certificateNumber) {
+      patch.certificateNumber = clampStr(app.certificateNumber, 64);
+    }
+    if (app.startDate) {
+      patch.startDate = clampStr(app.startDate, 32);
+    }
+    if (app.endDate) {
+      patch.endDate = clampStr(app.endDate, 32);
+    }
+
+    try {
+      await updateDoc(doc(db, 'job_applications', applicationId), patch);
+      return { synced: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`Job application cloud update notice (${path}):`, msg);
+      return { synced: false, error: msg };
     }
   },
 

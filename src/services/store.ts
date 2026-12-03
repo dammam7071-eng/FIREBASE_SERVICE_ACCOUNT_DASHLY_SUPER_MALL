@@ -32,6 +32,11 @@ import {
   VendorPayoutSettlementBatchItem,
   RegisteredCustomerRecord,
   StaffAttendanceRecord,
+  JobApplication,
+  JobApplicationType,
+  JobPositionRole,
+  InternshipDuration,
+  JobApplicationStatus,
   WAREHOUSE_COUNTER_LOCATIONS,
   isOrderReturnedOrCancelled,
 } from '../types';
@@ -2104,6 +2109,7 @@ export interface MallStoreState {
   vendorPayoutBatches: VendorPayoutSettlementBatch[];
   registeredCustomers: RegisteredCustomerRecord[];
   staffAttendanceLogs: StaffAttendanceRecord[];
+  jobApplications: JobApplication[];
 }
 
 function normalizePhone10(phone: string): string {
@@ -2348,6 +2354,7 @@ function loadState(): MallStoreState {
               parsed.customerProfile || INITIAL_CUSTOMER_PROFILE
             ),
         staffAttendanceLogs: Array.isArray(parsed.staffAttendanceLogs) ? parsed.staffAttendanceLogs : [],
+        jobApplications: Array.isArray(parsed.jobApplications) ? parsed.jobApplications : [],
       };
     }
   } catch {
@@ -2385,6 +2392,7 @@ function loadState(): MallStoreState {
     vendorPayoutBatches: [],
     registeredCustomers: [],
     staffAttendanceLogs: [],
+    jobApplications: [],
   };
 }
 
@@ -2720,6 +2728,19 @@ FirebaseSyncService.init({
     }
     saveAndNotify();
   },
+  onCloudJobApplications(cloudApps) {
+    if (!cloudApps) return;
+    const map = new Map<string, JobApplication>(
+      (state.jobApplications || []).map((a) => [a.applicationId, a])
+    );
+    cloudApps.forEach((ca) => {
+      map.set(ca.applicationId, ca);
+    });
+    state.jobApplications = Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    saveAndNotify();
+  },
 });
 
 export const MallStore = {
@@ -2767,6 +2788,7 @@ export const MallStore = {
       vendorPayoutBatches: [],
       registeredCustomers: [],
       staffAttendanceLogs: [],
+      jobApplications: [],
     };
     saveAndNotify();
   },
@@ -7949,5 +7971,158 @@ export const MallStore = {
     state.suppliers.push(newSup);
     saveAndNotify();
     return { success: true, supplier: newSup };
+  },
+
+  // =========================================================================
+  // DASHLY CAREERS & INTERNSHIP PORTAL (Jobs + 3 / 6 / 12 Month Internships)
+  // =========================================================================
+  async submitJobApplication(input: {
+    applicationType: JobApplicationType;
+    positionRole: JobPositionRole;
+    internshipDuration: InternshipDuration;
+    branchId: string;
+    applicantName: string;
+    phone: string;
+    email?: string;
+    cityAddress: string;
+    education: string;
+    experienceSummary?: string;
+    expectedSalaryOrStipend?: string;
+  }): Promise<{
+    success: boolean;
+    application?: JobApplication;
+    syncedToCloud?: boolean;
+    error?: string;
+  }> {
+    const cleanName = input.applicantName.trim();
+    const digits = input.phone.replace(/\D/g, '');
+    const cleanCity = input.cityAddress.trim();
+    const cleanEdu = input.education.trim();
+
+    if (cleanName.length < 2) {
+      return { success: false, error: 'कृपया अपना पूरा नाम लिखें।' };
+    }
+    if (digits.length < 10) {
+      return { success: false, error: 'कृपया सही 10 अंकों का मोबाइल नंबर दर्ज करें।' };
+    }
+    if (cleanCity.length < 2) {
+      return { success: false, error: 'कृपया अपना शहर / पता लिखें।' };
+    }
+    if (cleanEdu.length < 2) {
+      return { success: false, error: 'कृपया अपनी शिक्षा / योग्यता (जैसे 12th, B.Com, MBA) लिखें।' };
+    }
+
+    const session = FirebaseSyncService.getSession();
+    const year = new Date().getFullYear();
+    const rand4 = Math.floor(1000 + Math.random() * 9000);
+    const appId = `APP-${year}-${rand4}`;
+    const nowIso = new Date().toISOString();
+
+    const newApp: JobApplication = {
+      applicationId: appId,
+      ownerUid: session.uid || `LOCAL-${digits.slice(-10)}`,
+      applicationType: input.applicationType,
+      positionRole: input.positionRole,
+      internshipDuration:
+        input.applicationType === 'Internship'
+          ? input.internshipDuration === 'None'
+            ? '3_Months'
+            : input.internshipDuration
+          : 'None',
+      branchId: input.branchId || 'Banswara',
+      applicantName: cleanName.slice(0, 120),
+      phone: digits.slice(-10),
+      email: (input.email || session.email || '').trim().slice(0, 160) || undefined,
+      cityAddress: cleanCity.slice(0, 240),
+      education: cleanEdu.slice(0, 160),
+      experienceSummary: input.experienceSummary?.trim().slice(0, 600) || undefined,
+      expectedSalaryOrStipend: input.expectedSalaryOrStipend?.trim().slice(0, 64) || undefined,
+      status: 'New',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    state.jobApplications = [newApp, ...(state.jobApplications || [])];
+    saveAndNotify();
+
+    let syncedToCloud = false;
+    if (session.uid && session.emailVerified) {
+      const res = await FirebaseSyncService.syncCreateJobApplicationToCloud(newApp);
+      syncedToCloud = res.synced;
+    }
+
+    MallStore.triggerWhatsApp(
+      '+91-94140-00001',
+      'Bharat Kumar Luhar (Master Admin)',
+      `🎓 [नया ${newApp.applicationType === 'Internship' ? 'इंटर्नशिप' : 'नौकरी'} आवेदन] ID: ${newApp.applicationId} | नाम: ${newApp.applicantName} (${newApp.phone}) | पद: ${newApp.positionRole}${newApp.applicationType === 'Internship' ? ` (${newApp.internshipDuration})` : ''} | शाखा: ${newApp.branchId}`,
+      'ORDER_PLACED'
+    );
+
+    return { success: true, application: newApp, syncedToCloud };
+  },
+
+  updateJobApplicationStatus(
+    applicationId: string,
+    updates: {
+      status: JobApplicationStatus;
+      interviewNote?: string;
+      startDate?: string;
+      endDate?: string;
+    }
+  ): { success: boolean; application?: JobApplication; error?: string } {
+    const idx = (state.jobApplications || []).findIndex((a) => a.applicationId === applicationId);
+    if (idx === -1) {
+      return { success: false, error: 'आवेदन रिकॉर्ड नहीं मिला।' };
+    }
+    const prev = state.jobApplications[idx];
+    const updated: JobApplication = {
+      ...prev,
+      status: updates.status,
+      interviewNote:
+        updates.interviewNote !== undefined ? updates.interviewNote.trim().slice(0, 300) : prev.interviewNote,
+      startDate: updates.startDate !== undefined ? updates.startDate : prev.startDate,
+      endDate: updates.endDate !== undefined ? updates.endDate : prev.endDate,
+      updatedAt: new Date().toISOString(),
+    };
+
+    state.jobApplications = state.jobApplications.map((a) =>
+      a.applicationId === applicationId ? updated : a
+    );
+    saveAndNotify();
+    void FirebaseSyncService.syncUpdateJobApplicationToCloud(updated);
+    return { success: true, application: updated };
+  },
+
+  issueInternshipCertificate(
+    applicationId: string,
+    startDate: string,
+    endDate: string,
+    note?: string
+  ): { success: boolean; application?: JobApplication; error?: string } {
+    const idx = (state.jobApplications || []).findIndex((a) => a.applicationId === applicationId);
+    if (idx === -1) {
+      return { success: false, error: 'आवेदन रिकॉर्ड नहीं मिला।' };
+    }
+    const prev = state.jobApplications[idx];
+    const year = new Date().getFullYear();
+    const certNumber =
+      prev.certificateNumber || `CERT-DASHLY-${year}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const updated: JobApplication = {
+      ...prev,
+      status: 'Completed_Certified',
+      certificateNumber: certNumber,
+      startDate: startDate || prev.startDate || new Date().toISOString().slice(0, 10),
+      endDate: endDate || prev.endDate || new Date().toISOString().slice(0, 10),
+      interviewNote: note !== undefined ? note.trim().slice(0, 300) : prev.interviewNote,
+      updatedAt: new Date().toISOString(),
+    };
+
+    state.jobApplications = state.jobApplications.map((a) =>
+      a.applicationId === applicationId ? updated : a
+    );
+    saveAndNotify();
+    void FirebaseSyncService.syncUpdateJobApplicationToCloud(updated);
+    return { success: true, application: updated };
   },
 };

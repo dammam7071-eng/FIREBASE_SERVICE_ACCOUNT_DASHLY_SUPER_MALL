@@ -707,6 +707,137 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Job and Internship (3/6/12 months) applications submitted for Dashly Super Mall hubs across Banswara, Sagwara, and Dungarpur.",
+      "type": "object",
+      "properties": {
+        "applicationId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationType": {
+          "type": "string",
+          "enum": ["FullTimeJob", "Internship"]
+        },
+        "positionRole": {
+          "type": "string",
+          "enum": [
+            "GeneralManager",
+            "BranchManager",
+            "BranchSupervisor",
+            "WarehouseStaff",
+            "CashierAccountant",
+            "CustomerSupport",
+            "PackingBoy",
+            "DeliveryRider",
+            "OperationsIntern",
+            "MarketingSalesIntern",
+            "AccountsFinanceIntern",
+            "ITTechIntern"
+          ]
+        },
+        "internshipDuration": {
+          "type": "string",
+          "enum": ["None", "3_Months", "6_Months", "12_Months"]
+        },
+        "branchId": {
+          "type": "string",
+          "enum": ["Banswara", "Sagwara", "Dungarpur", "ALL"]
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "cityAddress": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "education": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "experienceSummary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "expectedSalaryOrStipend": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "New",
+            "Interview_Scheduled",
+            "Selected",
+            "Joined",
+            "Completed_Certified",
+            "Rejected"
+          ]
+        },
+        "interviewNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "certificateNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "endDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "applicationId",
+        "ownerUid",
+        "applicationType",
+        "positionRole",
+        "internshipDuration",
+        "branchId",
+        "applicantName",
+        "phone",
+        "cityAddress",
+        "education",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -749,6 +880,10 @@
     "/staff_cloud_access/{staffEmail}": {
       "schema": { "$ref": "#/entities/StaffCloudAccess" },
       "description": "Zero-trust Google email RBAC directory enabling authorized staff to sync from any mobile or laptop."
+    },
+    "/job_applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Private job and internship (3/6/12 months) applications isolated to applicant ownerUid, Master Admin, General Manager, and respective Branch Manager."
     }
   }
 }

@@ -14,6 +14,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 160 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -34,14 +38,55 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
-    // Bootstrapped Admin check without DB reads (safe for list queries)
+    // Bootstrapped Admin check without DB reads (null-safe email type check)
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'dammam7071@gmail.com';
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'dammam7071@gmail.com';
     }
 
-    // Full Admin check (only for single-document get / create / update / delete)
+    // Full Master Admin check
     function isAdmin() {
       return isBootstrappedAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // Multi-Device Cloud Staff Access (O(1) single-doc lookup keyed by verified lowercase Google email)
+    function hasActiveCloudStaff() {
+      return isVerified()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/staff_cloud_access/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/staff_cloud_access/$(request.auth.token.email.lower())).data.status == 'active';
+    }
+
+    function cloudStaffData() {
+      return get(/databases/$(database)/documents/staff_cloud_access/$(request.auth.token.email.lower())).data;
+    }
+
+    function isGlobalManager() {
+      return isAdmin() || (
+        hasActiveCloudStaff()
+        && cloudStaffData().role in ['MasterAdmin', 'GeneralManager']
+        && cloudStaffData().branchId == 'ALL'
+      );
+    }
+
+    function isBranchManagerCloud() {
+      return hasActiveCloudStaff() && cloudStaffData().role == 'BranchManager';
+    }
+
+    function canManageBranchOps(branchId) {
+      return isGlobalManager() || (
+        hasActiveCloudStaff()
+        && cloudStaffData().role in ['BranchManager', 'BranchSupervisor', 'WarehouseStaff', 'CashierAccountant']
+        && (cloudStaffData().branchId == 'ALL' || cloudStaffData().branchId == branchId)
+      );
+    }
+
+    function canEditCatalogProducts() {
+      return isGlobalManager() || (
+        hasActiveCloudStaff()
+        && cloudStaffData().role in ['BranchManager', 'WarehouseStaff', 'BranchSupervisor']
+      );
     }
 
     // -----------------------------------------------------------------------
@@ -59,6 +104,23 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.role == 'MasterAdmin'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffCloudAccess(data, staffEmail) {
+      return data.keys().hasAll(['email', 'staffUserId', 'name', 'role', 'branchId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'staffUserId', 'name', 'role', 'branchId', 'status', 'createdAt', 'updatedAt'])
+        && isValidEmailId(data.email)
+        && data.email == staffEmail
+        && isValidId(data.staffUserId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role is string && data.role in [
+          'MasterAdmin', 'GeneralManager', 'BranchManager',
+          'BranchSupervisor', 'WarehouseStaff', 'CashierAccountant'
+        ]
+        && data.branchId is string && data.branchId in ['Banswara', 'Sagwara', 'Dungarpur', 'ALL']
+        && data.status is string && data.status in ['active', 'blocked']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -115,7 +177,7 @@ service cloud.firestore {
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
         && data.price is number && data.price >= 0 && data.price <= 1000000
         && data.stockQuantity is number && data.stockQuantity >= 0 && data.stockQuantity <= 1000000
-        && (!('branchStock' in data) || data.branchStock is map)
+        && (!('branchStock' in data) || (data.branchStock is map && data.branchStock.keys().hasOnly(['Banswara', 'Sagwara', 'Dungarpur'])))
         && data.categoryType is string && data.categoryType.size() >= 2 && data.categoryType.size() <= 48
         && (!('isActiveSeasonal' in data) || data.isActiveSeasonal is bool)
         && (!('isBlockedByAdmin' in data) || data.isBlockedByAdmin is bool)
@@ -278,6 +340,49 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidJobApplication(data, applicationId) {
+      return data.keys().hasAll([
+          'applicationId', 'ownerUid', 'applicationType', 'positionRole',
+          'internshipDuration', 'branchId', 'applicantName', 'phone',
+          'cityAddress', 'education', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'applicationId', 'ownerUid', 'applicationType', 'positionRole',
+          'internshipDuration', 'branchId', 'applicantName', 'phone', 'email',
+          'cityAddress', 'education', 'experienceSummary', 'expectedSalaryOrStipend',
+          'status', 'interviewNote', 'certificateNumber', 'startDate', 'endDate',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.applicationId)
+        && data.applicationId.size() >= 4
+        && data.applicationId == applicationId
+        && isValidId(data.ownerUid)
+        && data.applicationType is string && data.applicationType in ['FullTimeJob', 'Internship']
+        && data.positionRole is string && data.positionRole in [
+          'GeneralManager', 'BranchManager', 'BranchSupervisor', 'WarehouseStaff',
+          'CashierAccountant', 'CustomerSupport', 'PackingBoy', 'DeliveryRider',
+          'OperationsIntern', 'MarketingSalesIntern', 'AccountsFinanceIntern', 'ITTechIntern'
+        ]
+        && data.internshipDuration is string && data.internshipDuration in ['None', '3_Months', '6_Months', '12_Months']
+        && data.branchId is string && data.branchId in ['Banswara', 'Sagwara', 'Dungarpur', 'ALL']
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 120
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]+$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.cityAddress is string && data.cityAddress.size() >= 2 && data.cityAddress.size() <= 240
+        && data.education is string && data.education.size() >= 2 && data.education.size() <= 160
+        && (!('experienceSummary' in data) || (data.experienceSummary is string && data.experienceSummary.size() <= 600))
+        && (!('expectedSalaryOrStipend' in data) || (data.expectedSalaryOrStipend is string && data.expectedSalaryOrStipend.size() <= 64))
+        && data.status is string && data.status in [
+          'New', 'Interview_Scheduled', 'Selected', 'Joined', 'Completed_Certified', 'Rejected'
+        ]
+        && (!('interviewNote' in data) || (data.interviewNote is string && data.interviewNote.size() <= 300))
+        && (!('certificateNumber' in data) || (data.certificateNumber is string && data.certificateNumber.size() <= 64))
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 32))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -----------------------------------------------------------------------
     // 0. Health Connection Probe (Non-PII single document get for startup check)
     // -----------------------------------------------------------------------
@@ -307,20 +412,77 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
+    // 1B. Multi-Device Staff Cloud Access Directory (Google Verified RBAC)
+    // -----------------------------------------------------------------------
+    match /staff_cloud_access/{staffEmail} {
+      allow get: if isValidEmailId(staffEmail) && isVerified() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == staffEmail)
+        || isGlobalManager()
+        || (isBranchManagerCloud() && existing().branchId == cloudStaffData().branchId)
+      );
+      allow list: if isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && cloudStaffData().role in ['MasterAdmin', 'GeneralManager'] && cloudStaffData().branchId == 'ALL')
+        || (isBranchManagerCloud() && resource.data.branchId == cloudStaffData().branchId);
+
+      allow create: if isValidEmailId(staffEmail)
+        && isValidStaffCloudAccess(incoming(), staffEmail)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isGlobalManager() && !(incoming().role in ['MasterAdmin', 'GeneralManager']))
+          || (
+            isBranchManagerCloud()
+            && incoming().branchId == cloudStaffData().branchId
+            && incoming().role in ['BranchSupervisor', 'WarehouseStaff', 'CashierAccountant']
+          )
+        );
+
+      allow update: if isValidEmailId(staffEmail)
+        && isValidStaffCloudAccess(incoming(), staffEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isGlobalManager()
+            && !(existing().role in ['MasterAdmin', 'GeneralManager'])
+            && !(incoming().role in ['MasterAdmin', 'GeneralManager'])
+          )
+          || (
+            isBranchManagerCloud()
+            && existing().branchId == cloudStaffData().branchId
+            && incoming().branchId == cloudStaffData().branchId
+            && existing().role in ['BranchSupervisor', 'WarehouseStaff', 'CashierAccountant']
+            && incoming().role in ['BranchSupervisor', 'WarehouseStaff', 'CashierAccountant']
+          )
+        );
+
+      allow delete: if isValidEmailId(staffEmail) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
     // 2. Branches Storefront Settings (Public non-PII delivery zones)
     // -----------------------------------------------------------------------
     match /branches/{branchId} {
       allow get: if isValidBranchId(branchId);
       allow list: if true;
       allow create: if isValidBranchId(branchId)
-        && isAdmin()
         && isValidBranchConfig(incoming(), branchId)
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isGlobalManager()
+          || (isBranchManagerCloud() && cloudStaffData().branchId == branchId)
+        );
       allow update: if isValidBranchId(branchId)
-        && isAdmin()
         && isValidBranchConfig(incoming(), branchId)
         && incoming().branchId == existing().branchId
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isGlobalManager()
+          || (isBranchManagerCloud() && cloudStaffData().branchId == branchId)
+        );
       allow delete: if false;
     }
 
@@ -331,43 +493,53 @@ service cloud.firestore {
       allow get: if isValidId(vendorId);
       allow list: if true;
       allow create: if isValidId(vendorId)
-        && isAdmin()
         && isValidStoreHoursConfig(incoming(), vendorId)
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && canManageBranchOps(incoming().branchId);
       allow update: if isValidId(vendorId)
-        && isAdmin()
         && isValidStoreHoursConfig(incoming(), vendorId)
         && incoming().vendorId == existing().vendorId
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isGlobalManager()
+          || (
+            canManageBranchOps(existing().branchId)
+            && incoming().branchId == existing().branchId
+          )
+        );
       allow delete: if false;
     }
 
     // -----------------------------------------------------------------------
-    // 3. Public Storefront Catalog (Non-PII)
+    // 3. Public Storefront Catalog (Non-PII — Editable by Authorized Staff on Any Device)
     // -----------------------------------------------------------------------
     match /products/{productId} {
       allow get: if isValidId(productId);
       allow list: if true;
       allow create: if isValidId(productId)
-        && isAdmin()
         && isValidProduct(incoming(), productId)
+        && canEditCatalogProducts()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(productId)
-        && isAdmin()
         && isValidProduct(incoming(), productId)
+        && canEditCatalogProducts()
         && incoming().productId == existing().productId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(productId) && isAdmin();
+      allow delete: if isValidId(productId) && isGlobalManager();
     }
 
     // -----------------------------------------------------------------------
-    // 4. Customer Private Profiles (Strict PII Owner Isolation)
+    // 4. Customer Private Profiles (Strict PII Owner, Admin & General Manager Isolation)
     // -----------------------------------------------------------------------
     match /customer_profiles/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isGlobalManager());
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid
+        || isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && cloudStaffData().role in ['MasterAdmin', 'GeneralManager'] && cloudStaffData().branchId == 'ALL')
+      );
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -383,7 +555,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          isGlobalManager() ||
           (
             isOwner(userId)
             && incoming().returnWalletBalance <= existing().returnWalletBalance
@@ -399,17 +571,26 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 5. Orders (Strict Owner & Master Admin Isolation + Action-Based Updates)
+    // 5. Orders (Owner + Authorized Multi-Device Branch/Global Staff)
     // -----------------------------------------------------------------------
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isValidId(orderId) && isVerified() && (
+        existing().ownerUid == request.auth.uid
+        || canManageBranchOps(existing().branchId)
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid
+        || isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && (cloudStaffData().branchId == 'ALL' || resource.data.branchId == cloudStaffData().branchId))
+      );
 
       allow create: if isValidId(orderId)
         && isVerified()
         && isValidOrder(incoming(), orderId)
         && incoming().ownerUid == request.auth.uid
         && incoming().status == 'Pending'
+        && !('creditNoteNumber' in incoming())
+        && !('creditNoteReason' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -421,8 +602,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Master Admin operational dispatch, QC, delivery, and credit-note reconciliation
-          isAdmin() ||
+          // Tier 1A: Master Admin / General Manager
+          isGlobalManager() ||
+          // Tier 1B: Authorized Branch Staff (locked to own branchId)
+          (
+            canManageBranchOps(existing().branchId)
+            && incoming().branchId == existing().branchId
+          ) ||
           // Tier 2: Customer Action — Cancel ONLY before dispatch (Pending -> Cancelled)
           (
             existing().ownerUid == request.auth.uid
@@ -438,11 +624,18 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 6. Self-Return Warehouse Passes (Master Gate checking parent Order)
+    // 6. Self-Return Warehouse Passes (Master Gate checking parent Order & Refund Cap)
     // -----------------------------------------------------------------------
     match /self_returns/{returnId} {
-      allow get: if isValidId(returnId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+      allow get: if isValidId(returnId) && isVerified() && (
+        existing().ownerUid == request.auth.uid
+        || canManageBranchOps(existing().branchId)
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid
+        || isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && (cloudStaffData().branchId == 'ALL' || resource.data.branchId == cloudStaffData().branchId))
+      );
 
       allow create: if isValidId(returnId)
         && isVerified()
@@ -453,17 +646,21 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
         && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status in ['Delivered', 'Escrow_Released']
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.branchId == incoming().branchId
+        && incoming().refundAmount <= get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.totalAmount
         && (
           get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.ownerUid == request.auth.uid
-          || isAdmin()
+          || isGlobalManager()
         );
 
       allow update: if isValidId(returnId)
-        && isAdmin()
         && isValidSelfReturn(incoming(), returnId)
+        && canManageBranchOps(existing().branchId)
+        && (existing().status == 'PendingDropoff' || isGlobalManager())
         && incoming().returnId == existing().returnId
         && incoming().ownerUid == existing().ownerUid
         && incoming().orderId == existing().orderId
+        && incoming().branchId == existing().branchId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
 
@@ -471,44 +668,130 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 7. Staff Roster Accounts (Strict Master Admin PII & Credential Isolation)
+    // 7. Staff Roster Accounts (Master Admin, General Manager & Branch Manager Scope)
     // -----------------------------------------------------------------------
     match /staff_roster/{staffId} {
-      allow get: if isValidId(staffId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow get: if isValidId(staffId) && (
+        isGlobalManager()
+        || (isBranchManagerCloud() && existing().branchId == cloudStaffData().branchId)
+      );
+      allow list: if isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && cloudStaffData().role in ['MasterAdmin', 'GeneralManager'] && cloudStaffData().branchId == 'ALL')
+        || (isBranchManagerCloud() && resource.data.branchId == cloudStaffData().branchId);
+
       allow create: if isValidId(staffId)
-        && isAdmin()
         && isValidStaffAccount(incoming(), staffId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isGlobalManager() && !(incoming().role in ['MasterAdmin', 'GeneralManager']))
+          || (
+            isBranchManagerCloud()
+            && incoming().branchId == cloudStaffData().branchId
+            && !(incoming().role in ['MasterAdmin', 'GeneralManager', 'BranchManager'])
+          )
+        );
+
       allow update: if isValidId(staffId)
-        && isAdmin()
         && isValidStaffAccount(incoming(), staffId)
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isGlobalManager()
+            && !(existing().role in ['MasterAdmin', 'GeneralManager'])
+            && !(incoming().role in ['MasterAdmin', 'GeneralManager'])
+          )
+          || (
+            isBranchManagerCloud()
+            && existing().branchId == cloudStaffData().branchId
+            && incoming().branchId == cloudStaffData().branchId
+            && !(existing().role in ['MasterAdmin', 'GeneralManager', 'BranchManager'])
+            && !(incoming().role in ['MasterAdmin', 'GeneralManager', 'BranchManager'])
+          )
+        );
+
       allow delete: if isValidId(staffId) && isAdmin();
     }
 
     // -----------------------------------------------------------------------
-    // 8. Warehouse Staff Attendance Logs (Strict Master Admin Isolation)
+    // 8. Warehouse Staff Attendance Logs (Authorized Branch/Global Staff Sync)
     // -----------------------------------------------------------------------
     match /attendance_logs/{attendanceId} {
-      allow get: if isValidId(attendanceId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow get: if isValidId(attendanceId) && canManageBranchOps(existing().branchId);
+      allow list: if isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && (cloudStaffData().branchId == 'ALL' || resource.data.branchId == cloudStaffData().branchId));
+
       allow create: if isValidId(attendanceId)
-        && isAdmin()
         && isValidAttendanceLog(incoming(), attendanceId)
+        && canManageBranchOps(incoming().branchId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
+
       allow update: if isValidId(attendanceId)
-        && isAdmin()
         && isValidAttendanceLog(incoming(), attendanceId)
+        && canManageBranchOps(existing().branchId)
         && incoming().attendanceId == existing().attendanceId
         && incoming().staffUserId == existing().staffUserId
+        && incoming().branchId == existing().branchId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
+
       allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Job & Internship Applications (Applicant Owner + HR/Admin/Branch Manager)
+    // -----------------------------------------------------------------------
+    match /job_applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isVerified() && (
+        existing().ownerUid == request.auth.uid
+        || isGlobalManager()
+        || (isBranchManagerCloud() && existing().branchId == cloudStaffData().branchId)
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid
+        || isBootstrappedAdmin()
+        || (hasActiveCloudStaff() && cloudStaffData().role in ['MasterAdmin', 'GeneralManager'] && cloudStaffData().branchId == 'ALL')
+        || (isBranchManagerCloud() && resource.data.branchId == cloudStaffData().branchId)
+      );
+
+      allow create: if isValidId(applicationId)
+        && isVerified()
+        && isValidJobApplication(incoming(), applicationId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'New'
+        && !('interviewNote' in incoming())
+        && !('certificateNumber' in incoming())
+        && !('startDate' in incoming())
+        && !('endDate' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(applicationId)
+        && isVerified()
+        && isValidJobApplication(incoming(), applicationId)
+        && incoming().applicationId == existing().applicationId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isGlobalManager() ||
+          (
+            isBranchManagerCloud()
+            && existing().status != 'Completed_Certified'
+            && existing().branchId == cloudStaffData().branchId
+            && incoming().branchId == existing().branchId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'interviewNote', 'certificateNumber', 'startDate', 'endDate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(applicationId) && isAdmin();
     }
   }
 }

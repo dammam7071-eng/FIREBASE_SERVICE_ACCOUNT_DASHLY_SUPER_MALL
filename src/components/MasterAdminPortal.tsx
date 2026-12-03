@@ -53,8 +53,20 @@ import {
   Camera,
   Store,
   Mail,
+  GraduationCap,
 } from 'lucide-react';
-import { User, Product, Order, StaffUser, StaffRole, STAFF_ROLE_OPTIONS, CyberThreatLog, isOrderReturnedOrCancelled } from '../types';
+import {
+  User,
+  Product,
+  Order,
+  StaffUser,
+  StaffRole,
+  STAFF_ROLE_OPTIONS,
+  CyberThreatLog,
+  JobApplication,
+  JOB_POSITION_OPTIONS,
+  isOrderReturnedOrCancelled,
+} from '../types';
 import { MallStore, BRANCHES } from '../services/store';
 import {
   FirebaseSyncService,
@@ -69,6 +81,7 @@ import {
 } from './DashlyWarehouseStockRegister';
 import { WarehouseAttendanceKiosk } from './WarehouseAttendanceKiosk';
 import { VendorAuthOnboardingModal } from './VendorAuthOnboardingModal';
+import { CareersAdminPanel } from './CareersAdminPanel';
 import { useLanguage } from '../services/languageContext';
 
 interface MasterAdminPortalProps {
@@ -97,6 +110,7 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
     | 'live_orders'
     | 'staff'
     | 'attendance'
+    | 'careers_hr'
     | 'matrix'
     | 'warehouse_stock'
     | 'financials'
@@ -1453,6 +1467,27 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('careers_hr')}
+          className={`px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeTab === 'careers_hr'
+              ? 'bg-amber-500 text-slate-950 shadow-xs border border-amber-600'
+              : 'bg-amber-50 text-amber-950 border border-amber-300 hover:bg-amber-100'
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5" />
+          <span>
+            {isHindi
+              ? `🎓 भर्ती व इंटर्नशिप (${(storeState.jobApplications || []).length})`
+              : `🎓 Jobs & Internships (${(storeState.jobApplications || []).length})`}
+          </span>
+          {(storeState.jobApplications || []).some((a) => a.status === 'New') && (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black leading-none">
+              {(storeState.jobApplications || []).filter((a) => a.status === 'New').length}
+            </span>
+          )}
+        </button>
+
+        <button
           type="button"
           onClick={() => setIsAddVendorModalOpen(true)}
           className="px-4 py-2 font-bold rounded-xl transition-all flex items-center gap-1.5 bg-blue-50 text-blue-900 border border-blue-200 hover:bg-blue-100 cursor-pointer"
@@ -1490,6 +1525,37 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           attendanceLogs={storeState.staffAttendanceLogs || []}
           defaultBranchId="Banswara"
           defaultView="register"
+        />
+      )}
+
+      {/* TAB: CAREERS & INTERNSHIP HR PORTAL */}
+      {activeTab === 'careers_hr' && (
+        <CareersAdminPanel
+          applications={storeState.jobApplications || []}
+          branchScope="ALL"
+          onConvertToStaff={(app: JobApplication) => {
+            const posOpt = JOB_POSITION_OPTIONS.find((p) => p.value === app.positionRole);
+            const mappedRole: Exclude<StaffRole, 'MasterAdmin'> =
+              posOpt?.mappedStaffRole || 'BranchSupervisor';
+            const roleMeta = STAFF_ROLE_OPTIONS.find((r) => r.value === mappedRole);
+            setNewStaffName(app.applicantName);
+            setNewStaffPhone(app.phone);
+            setNewStaffEmail(app.email || '');
+            setNewStaffRole(mappedRole);
+            setNewStaffBranch(
+              mappedRole === 'GeneralManager'
+                ? 'ALL'
+                : app.branchId === 'ALL'
+                ? 'Banswara'
+                : app.branchId
+            );
+            setRequiresPortalLogin(roleMeta ? roleMeta.defaultRequiresLogin : true);
+            if (mappedRole === 'Custom') {
+              setCustomRoleTitle(posOpt?.labelEn || app.positionRole);
+            }
+            setAddStaffError(null);
+            setActiveTab('addStaff');
+          }}
         />
       )}
 

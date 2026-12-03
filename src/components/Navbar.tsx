@@ -1,5 +1,5 @@
 import React from 'react';
-import { Phone, MessageSquare, MapPin, ShoppingBag, KeyRound, Crown, Globe, Lock, Link2 } from 'lucide-react';
+import { Phone, MessageSquare, MapPin, ShoppingBag, KeyRound, Crown, Globe, Lock, Link2, GraduationCap } from 'lucide-react';
 import { PortalMode, DASHLY_UI_THEMES, StaffUser } from '../types';
 import { BRANCHES, BRAND_LOGO_IMAGE } from '../services/store';
 import { useLanguage } from '../services/languageContext';
@@ -22,6 +22,7 @@ interface NavbarProps {
   onOpenCart?: () => void;
   currentStaffUser?: StaffUser | null;
   onOpenStaffLogin?: () => void;
+  onOpenCareers?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -38,6 +39,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenCart,
   currentStaffUser,
   onOpenStaffLogin,
+  onOpenCareers,
 }) => {
   const activeTheme = DASHLY_UI_THEMES[currentMode] || DASHLY_UI_THEMES.customer;
   const { language, toggleLanguage, t } = useLanguage();
@@ -213,6 +215,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {cartCount}
                 </span>
               )}
+            </button>
+          )}
+
+          {/* Careers & Internship Modal Trigger (Visible on Customer Storefront) */}
+          {currentMode === 'customer' && onOpenCareers && (
+            <button
+              type="button"
+              onClick={onOpenCareers}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-extrabold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors shadow-2xs whitespace-nowrap cursor-pointer"
+              title={language === 'hi' ? 'नौकरी व इंटर्नशिप (3/6/12 महीने) आवेदन' : 'Apply for Jobs & 3/6/12 Month Internships'}
+            >
+              <GraduationCap className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span className="hidden md:inline">
+                {language === 'hi' ? 'करियर / इंटर्नशिप' : 'Careers'}
+              </span>
             </button>
           )}
 
