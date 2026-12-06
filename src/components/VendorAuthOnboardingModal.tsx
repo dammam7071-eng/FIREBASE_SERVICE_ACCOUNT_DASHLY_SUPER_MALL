@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Store,
   ShieldCheck,
@@ -16,9 +16,10 @@ import {
   Zap,
   Info,
   MapPin,
+  Clock,
 } from 'lucide-react';
 import { User, ProductCategory } from '../types';
-import { MallStore, CITY_LOCAL_ZONES } from '../services/store';
+import { MallStore, CITY_LOCAL_ZONES, formatLockoutDurationHi } from '../services/store';
 
 interface VendorAuthOnboardingModalProps {
   isOpen: boolean;
@@ -82,6 +83,22 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
   const [fssaiNumber, setFssaiNumber] = useState('');
   const [taxDeclarationAccepted, setTaxDeclarationAccepted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [vendorLockStatus, setVendorLockStatus] = useState(() =>
+    MallStore.getAuthLockoutStatus('vendor')
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setVendorLockStatus(MallStore.getAuthLockoutStatus('vendor'));
+    const timer = window.setInterval(() => {
+      const next = MallStore.getAuthLockoutStatus('vendor');
+      setVendorLockStatus(next);
+      if (!next.isLocked) {
+        setLoginError((prev) => (prev && prev.includes('सुरक्षा लॉक सक्रिय') ? null : prev));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -247,37 +264,24 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
     }
   };
 
-  // Handle Existing Vendor Login
+  // Handle Existing Vendor Login (Protected by 5-attempt / 5-minute lockout)
   const handleExistingLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const cleanPhoneInput = existingMobile.replace(/\D/g, '').slice(-10);
-    const cleanPin = existingPin.replace(/\D/g, '').trim();
+    const res = MallStore.authenticateVendor({
+      mobile: existingMobile,
+      selectedVendorId: selectedExistingId,
+      pin: existingPin,
+      vendorsList: allVendors,
+    });
+    setVendorLockStatus(MallStore.getAuthLockoutStatus('vendor'));
 
-    if (cleanPin.length !== 4) {
-      setLoginError('कृपया अपने पंजीकृत मोबाइल नंबर के अंतिम 4 अंक (वेंडर पिन) दर्ज करें।');
+    if (!res.success || !res.vendor) {
+      setLoginError(res.error || 'लॉगिन असफल रहा। कृपया सही विवरण दर्ज करें।');
       return;
     }
 
-    const vendor = allVendors.find(
-      (v) =>
-        (cleanPhoneInput.length >= 10 &&
-          v.phone.replace(/\D/g, '').slice(-10) === cleanPhoneInput) ||
-        (!cleanPhoneInput && v.userId === selectedExistingId)
-    );
-
-    if (!vendor) {
-      setLoginError('इस मोबाइल नंबर अथवा वेंडर आईडी से कोई पंजीकृत दुकान नहीं मिली।');
-      return;
-    }
-
-    const expectedPin = vendor.phone.replace(/\D/g, '').slice(-4);
-    if (!expectedPin || cleanPin !== expectedPin) {
-      setLoginError('गलत वेंडर पिन! कृपया दुकान के पंजीकृत मोबाइल नंबर के अंतिम 4 अंक दर्ज करें।');
-      return;
-    }
-
-    onSelectVendor(vendor.userId);
+    onSelectVendor(res.vendor.userId);
     onClose();
   };
 
@@ -894,7 +898,23 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
         {/* TAB 2: EXISTING VENDOR LOGIN */}
         {effectiveTab === 'existing' && (
           <form onSubmit={handleExistingLogin} className="p-6 space-y-4 text-xs">
-            {loginError && (
+            {vendorLockStatus.isLocked && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-medium flex items-start gap-2.5">
+                <Clock className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-black">🔒 वेंडर लॉगिन 5 मिनट के लिए लॉक है</div>
+                  <div>
+                    लगातार 5 गलत प्रयासों के कारण सुरक्षा लॉक सक्रिय हुआ है। कृपया{' '}
+                    <strong className="font-mono text-rose-700">
+                      {formatLockoutDurationHi(vendorLockStatus.remainingSeconds)}
+                    </strong>{' '}
+                    बाद पुनः प्रयास करें।
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {loginError && !vendorLockStatus.isLocked && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 font-bold flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
                 <span>{loginError}</span>
@@ -945,8 +965,16 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
               />
             </div>
 
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-slate-500 text-[11px] leading-relaxed">
-              पुराने वेंडर सीधे अपने मोबाइल या वेंडर आईडी से लॉगिन करके अपनी इन्वेंटरी, नए ऑर्डर्स व 7-दिवसीय एस्क्रो वॉलेट देख सकते हैं।
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-slate-500 text-[11px] leading-relaxed flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>
+                सुरक्षा लॉक सक्रिय: 5 गलत पिन प्रयासों पर लॉगिन 5 मिनट के लिए ऑटो-लॉक हो जाता है।
+                {!vendorLockStatus.isLocked && vendorLockStatus.failedAttempts > 0 && (
+                  <strong className="text-amber-700 ml-1">
+                    (बचे प्रयास: {vendorLockStatus.remainingAttempts}/5)
+                  </strong>
+                )}
+              </span>
             </div>
 
             <div className="flex gap-2 pt-2">
@@ -959,10 +987,20 @@ export const VendorAuthOnboardingModal: React.FC<VendorAuthOnboardingModalProps>
               </button>
               <button
                 type="submit"
-                className="w-2/3 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black shadow-md flex items-center justify-center gap-2"
+                disabled={vendorLockStatus.isLocked}
+                className="w-2/3 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl font-black shadow-md flex items-center justify-center gap-2"
               >
-                <Lock className="w-4 h-4 text-amber-400" />
-                <span>वेंडर डैशबोर्ड में लॉगिन करें</span>
+                {vendorLockStatus.isLocked ? (
+                  <>
+                    <Clock className="w-4 h-4 text-amber-200" />
+                    <span>लॉक ({formatLockoutDurationHi(vendorLockStatus.remainingSeconds)})</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4 text-amber-400" />
+                    <span>वेंडर डैशबोर्ड में लॉगिन करें</span>
+                  </>
+                )}
               </button>
             </div>
           </form>

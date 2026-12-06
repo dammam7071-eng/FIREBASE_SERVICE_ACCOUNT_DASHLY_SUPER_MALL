@@ -9,6 +9,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -2072,6 +2073,114 @@ export const FirebaseSyncService = {
         zeroedProducts,
         error: msg,
       };
+    }
+  },
+
+  /**
+   * Live Pre-Checkout Cloud Stock Re-Check (with strict timeout guard).
+   * Reads fresh server stock for every product in the cart right before order creation
+   * so stale browser tabs cannot oversell out-of-stock items.
+   */
+  async verifyLiveProductsStockFromCloud(
+    productIds: string[],
+    timeoutMs = 4500
+  ): Promise<{
+    checkedFromCloud: boolean;
+    timedOut: boolean;
+    snapshots: Record<
+      string,
+      {
+        stockQuantity: number;
+        branchStock?: Record<string, number>;
+        isBlockedByAdmin?: boolean;
+      }
+    >;
+  }> {
+    const uniqueIds = Array.from(
+      new Set(
+        (productIds || [])
+          .map((id) => sanitizeId(id, ''))
+          .filter((id) => id.length >= 1)
+      )
+    );
+    if (uniqueIds.length === 0) {
+      return { checkedFromCloud: false, timedOut: false, snapshots: {} };
+    }
+
+    const fetchAll = async () => {
+      const snapshots: Record<
+        string,
+        {
+          stockQuantity: number;
+          branchStock?: Record<string, number>;
+          isBlockedByAdmin?: boolean;
+        }
+      > = {};
+      let foundAny = false;
+
+      await Promise.all(
+        uniqueIds.map(async (pid) => {
+          const ref = doc(db, 'products', pid);
+          try {
+            let snap;
+            try {
+              snap = await getDocFromServer(ref);
+            } catch {
+              snap = await getDoc(ref);
+            }
+            if (snap.exists()) {
+              const raw = snap.data() as Record<string, unknown>;
+              const rawBranch =
+                raw.branchStock && typeof raw.branchStock === 'object'
+                  ? (raw.branchStock as Record<string, unknown>)
+                  : undefined;
+              const cleanBranchStock: Record<string, number> | undefined = rawBranch
+                ? {
+                    Banswara: Math.max(0, Number(rawBranch.Banswara || 0)),
+                    Sagwara: Math.max(0, Number(rawBranch.Sagwara || 0)),
+                    Dungarpur: Math.max(0, Number(rawBranch.Dungarpur || 0)),
+                  }
+                : undefined;
+              snapshots[pid] = {
+                stockQuantity: Math.max(0, Number(raw.stockQuantity ?? 0)),
+                branchStock: cleanBranchStock,
+                isBlockedByAdmin: Boolean(raw.isBlockedByAdmin),
+              };
+              foundAny = true;
+            }
+          } catch {
+            // Non-fatal: individual doc network failure falls back gracefully to cached stock
+          }
+        })
+      );
+
+      return { checkedFromCloud: foundAny, timedOut: false, snapshots };
+    };
+
+    try {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<{
+        checkedFromCloud: boolean;
+        timedOut: boolean;
+        snapshots: Record<
+          string,
+          {
+            stockQuantity: number;
+            branchStock?: Record<string, number>;
+            isBlockedByAdmin?: boolean;
+          }
+        >;
+      }>((resolve) => {
+        timerId = setTimeout(() => {
+          resolve({ checkedFromCloud: false, timedOut: true, snapshots: {} });
+        }, Math.max(1500, timeoutMs));
+      });
+
+      const res = await Promise.race([fetchAll(), timeoutPromise]);
+      if (timerId !== undefined) clearTimeout(timerId);
+      return res;
+    } catch {
+      return { checkedFromCloud: false, timedOut: false, snapshots: {} };
     }
   },
 };

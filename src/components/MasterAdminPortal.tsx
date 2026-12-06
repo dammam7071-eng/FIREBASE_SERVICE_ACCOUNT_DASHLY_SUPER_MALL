@@ -68,7 +68,7 @@ import {
   JOB_POSITION_OPTIONS,
   isOrderReturnedOrCancelled,
 } from '../types';
-import { MallStore, BRANCHES } from '../services/store';
+import { MallStore, BRANCHES, BackupSummary } from '../services/store';
 import {
   FirebaseSyncService,
   CloudSessionState,
@@ -235,6 +235,98 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
     } else if (res.error) {
       setZeroResetStatus({ type: 'error', message: res.error });
       setFeedbackMsg(res.error);
+    }
+  };
+
+  // Master Admin 1-Click Full Backup, Safe Restore & Rollback Vault state (Bug 05 protection)
+  const backupFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [pendingRestoreJson, setPendingRestoreJson] = useState<string | null>(null);
+  const [pendingRestoreSummary, setPendingRestoreSummary] = useState<BackupSummary | null>(null);
+  const [pendingRestoreFileName, setPendingRestoreFileName] = useState<string>('');
+  const [backupBanner, setBackupBanner] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [rollbackInfo, setRollbackInfo] = useState(() => MallStore.getPreRestoreRollbackInfo());
+
+  const handleDownloadFullBackup = () => {
+    const snap = MallStore.exportFullBackupSnapshot();
+    const blob = new Blob([snap.jsonString], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = snap.filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setBackupBanner({
+      type: 'success',
+      message: `✅ पूरा बैकअप डाउनलोड हो गया (${snap.filename}) — ${snap.summary.products} प्रोडक्ट्स, ${snap.summary.orders} ऑर्डर्स, ${snap.summary.staffUsers} स्टाफ, ${snap.summary.payrollRecords} पेरोल स्लिप्स सुरक्षित सेव हैं।`,
+    });
+  };
+
+  const handleBackupFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBanner(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const inspect = MallStore.inspectBackupSnapshot(text);
+      if (!inspect.valid || !inspect.summary) {
+        setPendingRestoreJson(null);
+        setPendingRestoreSummary(null);
+        setBackupBanner({
+          type: 'error',
+          message: inspect.error || 'अमान्य बैकअप फाइल।',
+        });
+        return;
+      }
+      setPendingRestoreJson(text);
+      setPendingRestoreSummary(inspect.summary);
+      setPendingRestoreFileName(file.name);
+    };
+    reader.onerror = () => {
+      setBackupBanner({ type: 'error', message: 'फाइल पढ़ने में त्रुटि आई।' });
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmRestoreBackup = () => {
+    if (!pendingRestoreJson) return;
+    const res = MallStore.restoreFromBackupSnapshot(pendingRestoreJson);
+    setPendingRestoreJson(null);
+    setPendingRestoreSummary(null);
+    setPendingRestoreFileName('');
+    setRollbackInfo(MallStore.getPreRestoreRollbackInfo());
+    if (res.success && res.summary) {
+      setBackupBanner({
+        type: 'success',
+        message: `✅ बैकअप सफलतापूर्वक रीस्टोर हो गया (${res.summary.products} प्रोडक्ट्स, ${res.summary.orders} ऑर्डर्स, ${res.summary.staffUsers} स्टाफ, ${res.summary.payrollRecords} सैलरी स्लिप)। पिछली स्थिति ऑटो-सेव है — ज़रूरत पड़ने पर 1 क्लिक में रोलबैक कर सकते हैं।`,
+      });
+    } else {
+      setBackupBanner({
+        type: 'error',
+        message: res.error || 'बैकअप रीस्टोर नहीं हो सका।',
+      });
+    }
+  };
+
+  const handleRollbackLastRestore = () => {
+    const res = MallStore.rollbackLastRestore();
+    setRollbackInfo(MallStore.getPreRestoreRollbackInfo());
+    if (res.success) {
+      setBackupBanner({
+        type: 'success',
+        message: '↩️ पिछला डेटा सफलतापूर्वक वापस (Rollback) आ गया है!',
+      });
+    } else {
+      setBackupBanner({
+        type: 'error',
+        message: res.error || 'रोलबैक विफल रहा।',
+      });
     }
   };
 
@@ -1229,6 +1321,139 @@ export const MasterAdminPortal: React.FC<MasterAdminPortalProps> = ({
           )}
         </div>
       )}
+
+      {/* Master Admin 1-Click Full Backup, Safe Restore & Rollback Vault */}
+      <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="text-xs">
+              <div className="font-black text-slate-900">
+                {isHindi
+                  ? '🛡️ डेटा सुरक्षा वॉल्ट · 1-क्लिक फुल बैकअप, रीस्टोर व रोलबैक'
+                  : '🛡️ Data Safety Vault · 1-Click Full Backup, Restore & Rollback'}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isHindi
+                  ? 'किसी भी बड़े बदलाव से पहले पूरे मॉल (प्रोडक्ट्स, ऑर्डर्स, स्टाफ, सैलरी, जॉब फॉर्म व सेटिंग्स) की सुरक्षित .json कॉपी डाउनलोड करें या कभी भी वापस रीस्टोर करें।'
+                  : 'Download a full snapshot of products, orders, staff, payroll & settings anytime, or restore safely with automatic 1-click rollback.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadFullBackup}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isHindi ? 'पूरा बैकअप डाउनलोड (.json)' : 'Download Full Backup'}</span>
+            </button>
+
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleBackupFileSelected}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => backupFileInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <UploadCloud className="w-3.5 h-3.5 text-amber-300" />
+              <span>{isHindi ? 'बैकअप रीस्टोर करें' : 'Restore Backup'}</span>
+            </button>
+
+            {rollbackInfo.available && (
+              <button
+                type="button"
+                onClick={handleRollbackLastRestore}
+                className="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={rollbackInfo.savedAt ? `Saved: ${rollbackInfo.savedAt}` : undefined}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'पिछली स्थिति वापस लाएं (Rollback)' : 'Rollback Last Restore'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Restore Preview & Confirmation Bar (Zero window.confirm) */}
+        {pendingRestoreSummary && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs space-y-2">
+            <div className="font-black text-amber-950 flex items-center justify-between gap-2 flex-wrap">
+              <span>
+                📂 बैकअप फाइल जांची गई: <code className="font-mono">{pendingRestoreFileName}</code>
+              </span>
+              <span className="text-[11px] font-semibold text-amber-800">
+                तारीख: {new Date(pendingRestoreSummary.exportedAt).toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-700">
+              <span className="px-2 py-0.5 bg-white rounded border border-amber-200 font-bold">
+                प्रोडक्ट्स: {pendingRestoreSummary.products}
+              </span>
+              <span className="px-2 py-0.5 bg-white rounded border border-amber-200 font-bold">
+                ऑर्डर्स: {pendingRestoreSummary.orders}
+              </span>
+              <span className="px-2 py-0.5 bg-white rounded border border-amber-200 font-bold">
+                स्टाफ: {pendingRestoreSummary.staffUsers}
+              </span>
+              <span className="px-2 py-0.5 bg-white rounded border border-amber-200 font-bold">
+                सैलरी स्लिप: {pendingRestoreSummary.payrollRecords}
+              </span>
+              <span className="px-2 py-0.5 bg-white rounded border border-amber-200 font-bold">
+                जॉब आवेदन: {pendingRestoreSummary.jobApplications}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleConfirmRestoreBackup}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer"
+              >
+                ✅ हाँ, यह बैकअप रीस्टोर करें (ऑटो-रोलबैक सेव रहेगा)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingRestoreJson(null);
+                  setPendingRestoreSummary(null);
+                  setPendingRestoreFileName('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                रद्द करें
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Backup/Restore Feedback Banner */}
+        {backupBanner && (
+          <div
+            className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+              backupBanner.type === 'success'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-rose-50 border-rose-300 text-rose-950'
+            }`}
+          >
+            <span>{backupBanner.message}</span>
+            <button
+              type="button"
+              onClick={() => setBackupBanner(null)}
+              className="px-2 py-0.5 rounded bg-black/10 hover:bg-black/15 text-[11px] font-black shrink-0 cursor-pointer"
+            >
+              बंद करें
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Global Performance Highlights */}
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">

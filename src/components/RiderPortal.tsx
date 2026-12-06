@@ -50,7 +50,12 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { User, Order, RouteCluster, ReturnPickupOrder, CodHandoverRequest } from '../types';
-import { MallStore, calculateDistanceKM, isSandboxPreviewHost } from '../services/store';
+import {
+  MallStore,
+  calculateDistanceKM,
+  isSandboxPreviewHost,
+  formatLockoutDurationHi,
+} from '../services/store';
 import { DeliveryTimer } from './DeliveryTimer';
 import { extractShortCode, maskOrderNumber, maskParcelBarcode } from '../utils/parcelLabel';
 import { useLanguage } from '../services/languageContext';
@@ -129,10 +134,28 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
   const branchConfig = MallStore.getBranchSetting(activeRider.branchId || selectedBranchId);
   const tripState = MallStore.getRiderTripState(activeRider.userId);
 
+  const [riderLockStatus, setRiderLockStatus] = useState(() =>
+    MallStore.getAuthLockoutStatus('rider')
+  );
+
+  useEffect(() => {
+    if (authenticatedRider) return;
+    setRiderLockStatus(MallStore.getAuthLockoutStatus('rider'));
+    const timer = window.setInterval(() => {
+      const next = MallStore.getAuthLockoutStatus('rider');
+      setRiderLockStatus(next);
+      if (!next.isLocked) {
+        setLoginError((prev) => (prev && prev.includes('सुरक्षा लॉक सक्रिय') ? null : prev));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [authenticatedRider]);
+
   const handleRiderLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     const res = MallStore.authenticateRider(loginIdInput, loginPassInput);
+    setRiderLockStatus(MallStore.getAuthLockoutStatus('rider'));
     if (!res.success || !res.rider) {
       setLoginError(res.error || 'लॉगिन असफल रहा। कृपया सही Rider ID व पासवर्ड डालें।');
       return;
@@ -930,7 +953,23 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
               </div>
             )}
 
-            {loginError && (
+            {riderLockStatus.isLocked && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-black">🔒 राइडर लॉगिन 5 मिनट के लिए लॉक है</div>
+                  <div>
+                    लगातार 5 गलत प्रयासों के कारण सुरक्षा लॉक सक्रिय है। कृपया{' '}
+                    <strong className="font-mono text-rose-700">
+                      {formatLockoutDurationHi(riderLockStatus.remainingSeconds)}
+                    </strong>{' '}
+                    बाद पुनः प्रयास करें।
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {loginError && !riderLockStatus.isLocked && (
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <span>{loginError}</span>
@@ -981,12 +1020,29 @@ export const RiderPortal: React.FC<RiderPortalProps> = ({
               </div>
             </div>
 
+            {!riderLockStatus.isLocked && riderLockStatus.failedAttempts > 0 && (
+              <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                <span>5 गलत प्रयासों पर 5 मिनट ऑटो-लॉक</span>
+                <span className="font-black">बचे प्रयास: {riderLockStatus.remainingAttempts}/5</span>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-amber-400 font-black text-sm tracking-wide shadow-lg transition-all flex items-center justify-center gap-2"
+              disabled={riderLockStatus.isLocked}
+              className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 disabled:cursor-not-allowed active:scale-[0.99] text-amber-400 disabled:text-white font-black text-sm tracking-wide shadow-lg transition-all flex items-center justify-center gap-2"
             >
-              <ShieldCheck className="w-5 h-5" />
-              <span>राइडर ऐप लॉगिन करें</span>
+              {riderLockStatus.isLocked ? (
+                <>
+                  <Clock className="w-5 h-5" />
+                  <span>लॉगिन लॉक · {formatLockoutDurationHi(riderLockStatus.remainingSeconds)} शेष</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-5 h-5" />
+                  <span>राइडर ऐप लॉगिन करें</span>
+                </>
+              )}
             </button>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1.5 leading-relaxed">

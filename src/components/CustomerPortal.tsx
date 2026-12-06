@@ -60,6 +60,7 @@ import {
   calculateDistanceKM,
   BRAND_LOGO_IMAGE,
   resolveProductImageUrl,
+  generateOrderIdempotencyKey,
 } from '../services/store';
 import { FirebaseSyncService, CloudSessionState } from '../services/firebaseSync';
 import { CartDrawer } from './CartDrawer';
@@ -1028,8 +1029,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
   };
 
-  const handlePlaceOrder = () => {
-    if (cartItemsList.length === 0) return;
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const isPlacingOrderRef = useRef(false);
+  const checkoutIdempotencyKeyRef = useRef<string>(generateOrderIdempotencyKey());
+  const cartSignatureKey = cartItemsList
+    .map((i) => `${i.product.productId}:${i.quantity}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    checkoutIdempotencyKeyRef.current = generateOrderIdempotencyKey();
+  }, [cartSignatureKey, selectedBranchId, paymentMethod, useReturnWallet]);
+
+  const handlePlaceOrder = async () => {
+    if (isPlacingOrderRef.current || cartItemsList.length === 0) return;
 
     if (!customerProfile.termsAccepted) {
       setIsCheckoutOpen(false);
@@ -1053,74 +1066,98 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       return;
     }
 
-    const finalAddress =
-      selectedAddressMode === 'liveLocation' && isVerifiedInCircle
-        ? `📍 लाइव लोकेशन: ${effectiveLiveLabel} (हब से दूरी: ${deviceDistToHubKM ?? 0} KM)`
-        : `🏠 स्थायी घर: ${customerAddress} (${savedHomeLabel})${isOutOfCircle ? ' [आउट ऑफ सर्कल · ऑनलाइन ऑर्डर]' : ''}`;
-    const finalLocation = activeCustomerCoords;
+    isPlacingOrderRef.current = true;
+    setIsPlacingOrder(true);
 
-    const res = MallStore.createOrder({
-      branchId: selectedBranchId,
-      customer: {
-        name: customerName,
-        phone: customerPhone,
-        address: finalAddress,
-        location: finalLocation,
-      },
-      items: cartItemsList.map((item) => ({
-        productId: item.product.productId,
-        quantity: item.quantity,
-      })),
-      paymentMethod: codPayableAfterWallet === 0 ? 'Online' : 'COD',
-      useReturnWallet,
-      deviceGeoContext: {
-        deviceLocation: liveCoords,
-        gpsVerified: gpsStatus === 'verified',
-      },
-    });
-
-    if (res.success && res.order) {
-      setCart({});
-      setIsCheckoutOpen(false);
-      setPlacedOrderId(res.order.orderId); // Activates forward live scooter tracker only for this fresh order!
-      const createdList = res.orders && res.orders.length > 0 ? res.orders : [res.order];
-      if (createdList.length > 1) {
-        const totalWalletUsed = createdList.reduce(
-          (sum, o) => sum + (o.pricing.returnWalletUsed || 0),
-          0
-        );
-        const totalNetPay = createdList.reduce(
-          (sum, o) => sum + (o.pricing.payableAfterWallet ?? o.pricing.totalAmount),
-          0
-        );
-        const parcelSummary = createdList
-          .map(
-            (o, idx) =>
-              `पार्सल ${idx + 1}: ${o.orderId} (OTP: ${o.riderWorkflow.deliveryOtp})`
-          )
-          .join(' | ');
-        setOrderSuccessMessage(
-          `✅ ऑर्डर कन्फर्म! आपके कार्ट के लिए ${createdList.length} अलग सीलबंद पार्सल व अलग-अलग बिल तैयार हुए हैं — ${parcelSummary}${
-            totalWalletUsed > 0
-              ? ` · रिटर्न वॉलेट से ₹${totalWalletUsed.toFixed(0)} कटे (शेष भुगतान: ₹${totalNetPay.toFixed(0)})`
-              : ''
-          }`
-        );
-      } else {
-        const usedW = res.order.pricing.returnWalletUsed || 0;
-        const netPay = res.order.pricing.payableAfterWallet ?? res.order.pricing.totalAmount;
-        setOrderSuccessMessage(
-          `ऑर्डर ${res.order.orderId} कन्फर्म! पार्सल #${res.order.riderWorkflow.parcelBarcode} · डिलीवरी OTP: ${res.order.riderWorkflow.deliveryOtp}${
-            usedW > 0
-              ? ` · रिटर्न वॉलेट से ₹${usedW.toFixed(0)} कटे (शेष भुगतान: ₹${netPay.toFixed(0)})`
-              : ''
-          }`
-        );
+    try {
+      // Live Pre-Checkout Cloud Stock Re-Check (with 4.5s timeout guard so slow net never hangs)
+      const uniqueProdIds = cartItemsList.map((item) => item.product.productId);
+      const liveCheck = await FirebaseSyncService.verifyLiveProductsStockFromCloud(
+        uniqueProdIds,
+        4500
+      );
+      if (liveCheck.checkedFromCloud && Object.keys(liveCheck.snapshots).length > 0) {
+        MallStore.applyLiveCloudStockSnapshots(liveCheck.snapshots);
       }
-      setTimeout(() => setOrderSuccessMessage(null), 10000);
-    } else {
-      setOrderSuccessMessage(res.error || 'ऑर्डर करने में समस्या आई।');
-      setTimeout(() => setOrderSuccessMessage(null), 6000);
+
+      const finalAddress =
+        selectedAddressMode === 'liveLocation' && isVerifiedInCircle
+          ? `📍 लाइव लोकेशन: ${effectiveLiveLabel} (हब से दूरी: ${deviceDistToHubKM ?? 0} KM)`
+          : `🏠 स्थायी घर: ${customerAddress} (${savedHomeLabel})${isOutOfCircle ? ' [आउट ऑफ सर्कल · ऑनलाइन ऑर्डर]' : ''}`;
+      const finalLocation = activeCustomerCoords;
+
+      const res = MallStore.createOrder({
+        branchId: selectedBranchId,
+        customer: {
+          name: customerName,
+          phone: customerPhone,
+          address: finalAddress,
+          location: finalLocation,
+        },
+        items: cartItemsList.map((item) => ({
+          productId: item.product.productId,
+          quantity: item.quantity,
+        })),
+        paymentMethod: codPayableAfterWallet === 0 ? 'Online' : 'COD',
+        useReturnWallet,
+        idempotencyKey: checkoutIdempotencyKeyRef.current,
+        deviceGeoContext: {
+          deviceLocation: liveCoords,
+          gpsVerified: gpsStatus === 'verified',
+        },
+      });
+
+      if (res.success && res.order) {
+        checkoutIdempotencyKeyRef.current = generateOrderIdempotencyKey();
+        setCart({});
+        setIsCheckoutOpen(false);
+        setPlacedOrderId(res.order.orderId); // Activates forward live scooter tracker only for this fresh order!
+        const createdList = res.orders && res.orders.length > 0 ? res.orders : [res.order];
+        if (res.duplicateBlocked) {
+          setOrderSuccessMessage(
+            `✅ आपका ऑर्डर ${res.order.orderId} पहले ही सफलतापूर्वक दर्ज हो चुका है (डुप्लीकेट ऑर्डर स्वतः रोका गया)।`
+          );
+        } else if (createdList.length > 1) {
+          const totalWalletUsed = createdList.reduce(
+            (sum, o) => sum + (o.pricing.returnWalletUsed || 0),
+            0
+          );
+          const totalNetPay = createdList.reduce(
+            (sum, o) => sum + (o.pricing.payableAfterWallet ?? o.pricing.totalAmount),
+            0
+          );
+          const parcelSummary = createdList
+            .map(
+              (o, idx) =>
+                `पार्सल ${idx + 1}: ${o.orderId} (OTP: ${o.riderWorkflow.deliveryOtp})`
+            )
+            .join(' | ');
+          setOrderSuccessMessage(
+            `✅ ऑर्डर कन्फर्म! आपके कार्ट के लिए ${createdList.length} अलग सीलबंद पार्सल व अलग-अलग बिल तैयार हुए हैं — ${parcelSummary}${
+              totalWalletUsed > 0
+                ? ` · रिटर्न वॉलेट से ₹${totalWalletUsed.toFixed(0)} कटे (शेष भुगतान: ₹${totalNetPay.toFixed(0)})`
+                : ''
+            }`
+          );
+        } else {
+          const usedW = res.order.pricing.returnWalletUsed || 0;
+          const netPay = res.order.pricing.payableAfterWallet ?? res.order.pricing.totalAmount;
+          setOrderSuccessMessage(
+            `ऑर्डर ${res.order.orderId} कन्फर्म! पार्सल #${res.order.riderWorkflow.parcelBarcode} · डिलीवरी OTP: ${res.order.riderWorkflow.deliveryOtp}${
+              usedW > 0
+                ? ` · रिटर्न वॉलेट से ₹${usedW.toFixed(0)} कटे (शेष भुगतान: ₹${netPay.toFixed(0)})`
+                : ''
+            }`
+          );
+        }
+        setTimeout(() => setOrderSuccessMessage(null), 10000);
+      } else {
+        setOrderSuccessMessage(res.error || 'ऑर्डर करने में समस्या आई।');
+        setTimeout(() => setOrderSuccessMessage(null), 6000);
+      }
+    } finally {
+      isPlacingOrderRef.current = false;
+      setIsPlacingOrder(false);
     }
   };
 
@@ -3740,16 +3777,27 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               </button>
               <button
                 type="button"
-                disabled={codPayableAfterWallet > 0 && !codEligibility.codAllowed}
-                onClick={handlePlaceOrder}
+                disabled={isPlacingOrder || (codPayableAfterWallet > 0 && !codEligibility.codAllowed)}
+                onClick={() => void handlePlaceOrder()}
                 className="flex-1 min-w-0 min-h-[46px] py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black rounded-xl transition-colors shadow-sm text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Lock className="w-4 h-4 shrink-0" />
-                <span className="truncate">
-                  {codPayableAfterWallet === 0
-                    ? 'Confirm Order (₹0 · वॉलेट से)'
-                    : `Confirm COD Order (₹${codPayableAfterWallet.toFixed(2)})`}
-                </span>
+                {isPlacingOrder ? (
+                  <>
+                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+                    <span className="truncate">
+                      {isHindi ? 'लाइव स्टॉक जांच व ऑर्डर कन्फर्म हो रहा है...' : 'Verifying live stock & placing order...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {codPayableAfterWallet === 0
+                        ? 'Confirm Order (₹0 · वॉलेट से)'
+                        : `Confirm COD Order (₹${codPayableAfterWallet.toFixed(2)})`}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </div>

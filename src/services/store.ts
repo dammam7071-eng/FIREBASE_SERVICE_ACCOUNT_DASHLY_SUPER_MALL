@@ -79,40 +79,251 @@ export function isSandboxPreviewHost(): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
 }
 
+export type AuthLockoutBucket = 'staff' | 'rider' | 'vendor';
+
+export interface AuthLockoutStatus {
+  isLocked: boolean;
+  remainingSeconds: number;
+  failedAttempts: number;
+  remainingAttempts: number;
+  lockedUntil: number;
+}
+
 const AUTH_MAX_FAILED_ATTEMPTS = 5;
-const AUTH_LOCKOUT_MS = 60_000;
-const authAttempts: Record<'staff' | 'rider', { count: number; lockedUntil: number }> = {
+const AUTH_LOCKOUT_MS = 5 * 60_000; // 5 minutes automatic security cooldown
+const AUTH_LOCKOUT_STORAGE_KEY = 'dashly_auth_lockout_v1';
+
+type AuthAttemptRecord = { count: number; lockedUntil: number };
+
+const authAttempts: Record<AuthLockoutBucket, AuthAttemptRecord> = {
   staff: { count: 0, lockedUntil: 0 },
   rider: { count: 0, lockedUntil: 0 },
+  vendor: { count: 0, lockedUntil: 0 },
 };
 
-function checkAuthLockout(bucket: 'staff' | 'rider'): string | null {
+function hydrateAuthAttemptsFromStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(AUTH_LOCKOUT_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<Record<AuthLockoutBucket, Partial<AuthAttemptRecord>>>;
+    const now = Date.now();
+    (['staff', 'rider', 'vendor'] as AuthLockoutBucket[]).forEach((bucket) => {
+      const entry = parsed?.[bucket];
+      if (!entry || typeof entry !== 'object') return;
+      const count = Math.max(0, Math.min(AUTH_MAX_FAILED_ATTEMPTS, Number(entry.count || 0)));
+      const rawLocked = Number(entry.lockedUntil || 0);
+      const lockedUntil =
+        rawLocked > now ? Math.min(rawLocked, now + AUTH_LOCKOUT_MS) : 0;
+      authAttempts[bucket] = {
+        count: lockedUntil > now ? 0 : count,
+        lockedUntil,
+      };
+    });
+  } catch {
+    // Ignore storage read/parse issues and fall back to in-memory tracking
+  }
+}
+
+function persistAuthAttemptsToStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AUTH_LOCKOUT_STORAGE_KEY, JSON.stringify(authAttempts));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+hydrateAuthAttemptsFromStorage();
+
+export function formatLockoutDurationHi(totalSeconds: number): string {
+  const safe = Math.max(1, Math.ceil(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins > 0) {
+    return `${mins} मिनट ${secs.toString().padStart(2, '0')} सेकंड`;
+  }
+  return `${secs} सेकंड`;
+}
+
+export function getAuthLockoutStatus(bucket: AuthLockoutBucket): AuthLockoutStatus {
+  hydrateAuthAttemptsFromStorage();
   const rec = authAttempts[bucket];
   const now = Date.now();
   if (rec.lockedUntil > now) {
-    const secs = Math.ceil((rec.lockedUntil - now) / 1000);
-    return `सुरक्षा लॉक सक्रिय: बहुत अधिक गलत प्रयास हुए। कृपया ${secs} सेकंड बाद पुनः प्रयास करें।`;
+    const remainingSeconds = Math.ceil((rec.lockedUntil - now) / 1000);
+    return {
+      isLocked: true,
+      remainingSeconds,
+      failedAttempts: AUTH_MAX_FAILED_ATTEMPTS,
+      remainingAttempts: 0,
+      lockedUntil: rec.lockedUntil,
+    };
+  }
+  if (rec.lockedUntil > 0 && rec.lockedUntil <= now) {
+    rec.lockedUntil = 0;
+    persistAuthAttemptsToStorage();
+  }
+  const remainingAttempts = Math.max(0, AUTH_MAX_FAILED_ATTEMPTS - rec.count);
+  return {
+    isLocked: false,
+    remainingSeconds: 0,
+    failedAttempts: rec.count,
+    remainingAttempts,
+    lockedUntil: 0,
+  };
+}
+
+function checkAuthLockout(bucket: AuthLockoutBucket): string | null {
+  const status = getAuthLockoutStatus(bucket);
+  if (status.isLocked) {
+    return `🔒 सुरक्षा लॉक सक्रिय: 5 लगातार गलत प्रयासों के कारण लॉगिन अस्थायी रूप से बंद है। कृपया ${formatLockoutDurationHi(
+      status.remainingSeconds
+    )} बाद पुनः प्रयास करें।`;
   }
   return null;
 }
 
-function recordAuthFailure(bucket: 'staff' | 'rider'): void {
+function recordAuthFailure(bucket: AuthLockoutBucket): AuthLockoutStatus {
+  hydrateAuthAttemptsFromStorage();
   const rec = authAttempts[bucket];
+  const now = Date.now();
+  if (rec.lockedUntil > now) {
+    return getAuthLockoutStatus(bucket);
+  }
   rec.count += 1;
   if (rec.count >= AUTH_MAX_FAILED_ATTEMPTS) {
-    rec.lockedUntil = Date.now() + AUTH_LOCKOUT_MS;
+    rec.lockedUntil = now + AUTH_LOCKOUT_MS;
     rec.count = 0;
   }
+  persistAuthAttemptsToStorage();
+  return getAuthLockoutStatus(bucket);
 }
 
-function resetAuthFailures(bucket: 'staff' | 'rider'): void {
+function resetAuthFailures(bucket: AuthLockoutBucket): void {
   authAttempts[bucket].count = 0;
   authAttempts[bucket].lockedUntil = 0;
+  persistAuthAttemptsToStorage();
+}
+
+function buildAuthFailureMessage(baseMsg: string, status: AuthLockoutStatus): string {
+  if (status.isLocked) {
+    return `🔒 सुरक्षा लॉक सक्रिय: 5 बार गलत प्रयास के बाद लॉगिन ${formatLockoutDurationHi(
+      status.remainingSeconds
+    )} के लिए लॉक कर दिया गया है।`;
+  }
+  return `${baseMsg} (${status.remainingAttempts} प्रयास बाकी हैं)`;
 }
 
 function hasUnsafeAuthCharacters(identifier: string): boolean {
   if (identifier.length > 160) return true;
   return /(--|\/\*|\*\/|;|['"<>`\\])/.test(identifier);
+}
+
+// =========================================================================
+// ORDER IDEMPOTENCY & DUPLICATE-SUBMIT GUARD (Bug 03 Protection)
+// Prevents double orders from rapid taps, slow network retries, or page refresh.
+// =========================================================================
+const ORDER_IDEMPOTENCY_STORAGE_KEY = 'dashly_order_idempotency_v1';
+const ORDER_IDEMPOTENCY_TTL_MS = 2 * 60_000; // 2 minutes for explicit checkout key
+const ORDER_FINGERPRINT_TTL_MS = 15_000; // 15 seconds for identical cart double-tap/refresh
+
+interface IdempotencyRecord {
+  orderIds: string[];
+  parentOrderId?: string;
+  createdAt: number;
+}
+
+type IdempotencyStoreMap = Record<string, IdempotencyRecord>;
+
+function readIdempotencyMap(): IdempotencyStoreMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(ORDER_IDEMPOTENCY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as IdempotencyStoreMap;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const cleaned: IdempotencyStoreMap = {};
+    Object.entries(parsed).forEach(([k, v]) => {
+      if (
+        v &&
+        Array.isArray(v.orderIds) &&
+        typeof v.createdAt === 'number' &&
+        now - v.createdAt <= ORDER_IDEMPOTENCY_TTL_MS
+      ) {
+        cleaned[k] = v;
+      }
+    });
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function writeIdempotencyMap(map: IdempotencyStoreMap): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ORDER_IDEMPOTENCY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildCartFingerprint(
+  branchId: string,
+  phone: string,
+  paymentMethod: string,
+  items: { productId: string; quantity: number }[]
+): string {
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10) || 'guest';
+  const sortedItems = [...items]
+    .map((i) => `${i.productId}:${Math.max(1, Math.round(Number(i.quantity) || 1))}`)
+    .sort()
+    .join('|');
+  return `fp::${branchId}::${cleanPhone}::${paymentMethod}::${sortedItems}`;
+}
+
+export function generateOrderIdempotencyKey(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `IDEMP-${rand}`;
+}
+
+// =========================================================================
+// SAFE FULL BACKUP, RESTORE & ROLLBACK CONSTANTS (Bug 05 Protection)
+// =========================================================================
+const PRE_RESTORE_ROLLBACK_KEY = 'dashly_pre_restore_rollback_v1';
+
+export interface BackupSummary {
+  exportedAt: string;
+  schemaVersion: number;
+  products: number;
+  orders: number;
+  users: number;
+  staffUsers: number;
+  attendanceLogs: number;
+  jobApplications: number;
+  payrollRecords: number;
+  registeredCustomers: number;
+  branches: number;
+}
+
+function stripDangerousJsonKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripDangerousJsonKeys(item));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = stripDangerousJsonKeys(v);
+    }
+    return out;
+  }
+  return value;
 }
 
 // Constants & Bundled Production-Ready WebP Assets
@@ -3612,6 +3823,7 @@ export const MallStore = {
     paymentMethod: 'COD' | 'Online';
     useReturnWallet?: boolean;
     riderId?: string;
+    idempotencyKey?: string;
     deviceGeoContext?: {
       deviceLocation?: LocationCoords | null;
       gpsVerified: boolean;
@@ -3622,6 +3834,7 @@ export const MallStore = {
     order?: Order;
     orders?: Order[];
     parentOrderId?: string;
+    duplicateBlocked?: boolean;
   } {
     const targetBranch = params.branchId || state.selectedBranchId;
     const branchConfig = MallStore.getBranchSetting(targetBranch);
@@ -3630,7 +3843,49 @@ export const MallStore = {
       return { success: false, error: 'कार्ट में कोई सामान नहीं है।' };
     }
 
-    // 1. Validate every product & stock up front before mutating state
+    // 0. Idempotency & Duplicate-Submit Lock (blocks double-click & refresh duplicates)
+    const idempKey = params.idempotencyKey ? `key::${params.idempotencyKey.trim()}` : '';
+    const cartFp = buildCartFingerprint(
+      targetBranch,
+      params.customer?.phone || '',
+      params.paymentMethod,
+      params.items
+    );
+    const idempMap = readIdempotencyMap();
+    const nowMs = Date.now();
+    const matchedRecord =
+      (idempKey && idempMap[idempKey] && nowMs - idempMap[idempKey].createdAt <= ORDER_IDEMPOTENCY_TTL_MS
+        ? idempMap[idempKey]
+        : null) ||
+      (idempMap[cartFp] && nowMs - idempMap[cartFp].createdAt <= ORDER_FINGERPRINT_TTL_MS
+        ? idempMap[cartFp]
+        : null);
+
+    if (matchedRecord && matchedRecord.orderIds.length > 0) {
+      const existingMatchedOrders = matchedRecord.orderIds
+        .map((oid) => state.orders.find((o) => o.orderId === oid))
+        .filter((o): o is Order => Boolean(o));
+      if (existingMatchedOrders.length > 0) {
+        return {
+          success: true,
+          duplicateBlocked: true,
+          order: existingMatchedOrders[0],
+          orders: existingMatchedOrders,
+          parentOrderId: matchedRecord.parentOrderId,
+        };
+      }
+    }
+
+    // 1. Validate every product & exact stock quantity up front before mutating state
+    const requestedQtyByProduct = new Map<string, number>();
+    for (const item of params.items) {
+      const safeQty = Math.max(1, Math.min(999, Math.round(Number(item.quantity) || 1)));
+      requestedQtyByProduct.set(
+        item.productId,
+        (requestedQtyByProduct.get(item.productId) || 0) + safeQty
+      );
+    }
+
     const resolvedItems: {
       product: Product;
       quantity: number;
@@ -3638,21 +3893,41 @@ export const MallStore = {
       sellerKey: string;
     }[] = [];
 
-    for (const item of params.items) {
-      const prod = state.products.find((p) => p.productId === item.productId);
+    for (const [productId, totalReqQty] of requestedQtyByProduct.entries()) {
+      const prod = state.products.find((p) => p.productId === productId);
       if (!prod || prod.isBlockedByAdmin) {
         return {
           success: false,
-          error: `Product ${prod?.name || item.productId} is blocked or unavailable.`,
+          error: `उत्पाद "${prod?.name || productId}" अभी उपलब्ध नहीं है या बंद किया गया है।`,
         };
       }
       const tierInfo = MallStore.checkProductDeliveryTier(prod, targetBranch);
       if (tierInfo.tier === 'OutOfStock') {
         return {
           success: false,
-          error: `Insufficient stock for ${prod.name}.`,
+          error: `स्टॉक समाप्त: "${prod.name}" अभी आउट ऑफ स्टॉक है।`,
         };
       }
+
+      // Strict overselling prevention: requested qty cannot exceed available hub stock or global stock
+      const fulfillBranch = tierInfo.fulfillFromBranchId || targetBranch;
+      const availableAtHub =
+        prod.branchStock && fulfillBranch in prod.branchStock
+          ? Math.max(0, Number(prod.branchStock[fulfillBranch] || 0))
+          : Math.max(0, Number(prod.stockQuantity || 0));
+      const availableGlobal = Math.max(0, Number(prod.stockQuantity || 0));
+      const effectiveAvailable = Math.min(availableAtHub, availableGlobal);
+
+      if (totalReqQty > effectiveAvailable) {
+        return {
+          success: false,
+          error:
+            effectiveAvailable <= 0
+              ? `स्टॉक समाप्त: "${prod.name}" अभी आउट ऑफ स्टॉक हो गया है।`
+              : `स्टॉक कम है: "${prod.name}" के केवल ${effectiveAvailable} पीस उपलब्ध हैं (आपने ${totalReqQty} पीस चुने हैं)। कृपया मात्रा कम करें।`,
+        };
+      }
+
       const isDashlyOwn = Boolean(
         prod.isDashboardAdminProduct || prod.vendorId === 'ADMIN_WAREHOUSE'
       );
@@ -3665,7 +3940,7 @@ export const MallStore = {
 
       resolvedItems.push({
         product: prod,
-        quantity: Math.max(1, item.quantity),
+        quantity: totalReqQty,
         tierInfo,
         sellerKey,
       });
@@ -4058,6 +4333,17 @@ export const MallStore = {
     createdOrders.forEach((ord) => {
       void FirebaseSyncService.syncCreateOrderToCloud(ord).catch(console.error);
     });
+
+    // Persist Idempotency Record so double-taps or page refresh never create duplicate orders
+    const record: IdempotencyRecord = {
+      orderIds: createdOrders.map((o) => o.orderId),
+      parentOrderId,
+      createdAt: Date.now(),
+    };
+    const nextIdempMap = readIdempotencyMap();
+    if (idempKey) nextIdempMap[idempKey] = record;
+    nextIdempMap[cartFp] = record;
+    writeIdempotencyMap(nextIdempMap);
 
     return {
       success: true,
@@ -5718,8 +6004,14 @@ export const MallStore = {
       return { success: false, error: 'कृपया 10 अंकों का मोबाइल नंबर (या लॉगिन ID) और पासवर्ड दर्ज करें।' };
     }
     if (hasUnsafeAuthCharacters(cleanId) || cleanPass.length > 160) {
-      recordAuthFailure('staff');
-      return { success: false, error: 'अमान्य इनपुट। कृपया केवल सही मोबाइल नंबर व पासवर्ड दर्ज करें।' };
+      const failStatus = recordAuthFailure('staff');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'अमान्य इनपुट। कृपया केवल सही मोबाइल नंबर व पासवर्ड दर्ज करें।',
+          failStatus
+        ),
+      };
     }
 
     const normalize10 = (v: string): string => {
@@ -5745,8 +6037,14 @@ export const MallStore = {
     });
 
     if (!user) {
-      recordAuthFailure('staff');
-      return { success: false, error: 'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।' };
+      const failStatus = recordAuthFailure('staff');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।',
+          failStatus
+        ),
+      };
     }
     if (user.password === 'GOOGLE_AUTH_ONLY') {
       return {
@@ -5756,8 +6054,14 @@ export const MallStore = {
       };
     }
     if (!verifyCredential(cleanPass, user.password)) {
-      recordAuthFailure('staff');
-      return { success: false, error: 'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।' };
+      const failStatus = recordAuthFailure('staff');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'गलत मोबाइल नंबर या पासवर्ड! कृपया सही विवरण दर्ज करें।',
+          failStatus
+        ),
+      };
     }
     if (user.requiresPortalLogin === false) {
       return { success: false, error: 'यह केवल ड्यूटी/हाज़िरी स्टाफ है, इसके लिए पोर्टल लॉगिन सक्रिय नहीं है।' };
@@ -7520,8 +7824,14 @@ export const MallStore = {
       return { success: false, error: 'कृपया Rider ID (या मोबाइल नंबर) और पासवर्ड दर्ज करें।' };
     }
     if (hasUnsafeAuthCharacters(cleanInput) || cleanPass.length > 160) {
-      recordAuthFailure('rider');
-      return { success: false, error: 'अमान्य इनपुट। कृपया सही Rider ID व पासवर्ड दर्ज करें।' };
+      const failStatus = recordAuthFailure('rider');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'अमान्य इनपुट। कृपया सही Rider ID व पासवर्ड दर्ज करें।',
+          failStatus
+        ),
+      };
     }
 
     const inputUpper = cleanInput.toUpperCase();
@@ -7535,10 +7845,13 @@ export const MallStore = {
     );
 
     if (!rider) {
-      recordAuthFailure('rider');
+      const failStatus = recordAuthFailure('rider');
       return {
         success: false,
-        error: 'गलत Rider ID / मोबाइल नंबर या पासवर्ड। कृपया ब्रांच मैनेजर से अपनी ID व पासवर्ड कन्फर्म करें।',
+        error: buildAuthFailureMessage(
+          'गलत Rider ID / मोबाइल नंबर या पासवर्ड। कृपया ब्रांच मैनेजर से अपनी ID व पासवर्ड कन्फर्म करें।',
+          failStatus
+        ),
       };
     }
 
@@ -7550,10 +7863,13 @@ export const MallStore = {
     }
 
     if (!rider.riderPassword || !verifyCredential(cleanPass, rider.riderPassword)) {
-      recordAuthFailure('rider');
+      const failStatus = recordAuthFailure('rider');
       return {
         success: false,
-        error: 'गलत Rider ID / मोबाइल नंबर या पासवर्ड। कृपया ब्रांच मैनेजर से अपनी ID व पासवर्ड कन्फर्म करें।',
+        error: buildAuthFailureMessage(
+          'गलत Rider ID / मोबाइल नंबर या पासवर्ड। कृपया ब्रांच मैनेजर से अपनी ID व पासवर्ड कन्फर्म करें।',
+          failStatus
+        ),
       };
     }
 
@@ -7564,6 +7880,82 @@ export const MallStore = {
 
     resetAuthFailures('rider');
     return { success: true, rider };
+  },
+
+  authenticateVendor(params: {
+    mobile?: string;
+    selectedVendorId?: string;
+    pin: string;
+    vendorsList?: User[];
+  }): { success: boolean; vendor?: User; error?: string } {
+    const lockErr = checkAuthLockout('vendor');
+    if (lockErr) {
+      return { success: false, error: lockErr };
+    }
+
+    const rawMobile = String(params.mobile || '').trim();
+    const cleanPhoneInput = rawMobile.replace(/\D/g, '').slice(-10);
+    const cleanPin = String(params.pin || '').replace(/\D/g, '').trim();
+
+    if (hasUnsafeAuthCharacters(rawMobile) || cleanPin.length !== 4) {
+      const failStatus = recordAuthFailure('vendor');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'कृपया अपने पंजीकृत मोबाइल नंबर के अंतिम 4 अंक (वेंडर पिन) दर्ज करें।',
+          failStatus
+        ),
+      };
+    }
+
+    const candidateVendors =
+      params.vendorsList && params.vendorsList.length > 0
+        ? params.vendorsList
+        : state.users.filter((u) => u.role === 'LargeVendorWeb' || u.role === 'SmallVendorApp');
+
+    const vendor = candidateVendors.find(
+      (v) =>
+        (cleanPhoneInput.length >= 10 &&
+          v.phone.replace(/\D/g, '').slice(-10) === cleanPhoneInput) ||
+        (!cleanPhoneInput && v.userId === params.selectedVendorId)
+    );
+
+    if (!vendor) {
+      const failStatus = recordAuthFailure('vendor');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'इस मोबाइल नंबर अथवा वेंडर आईडी से कोई पंजीकृत दुकान नहीं मिली।',
+          failStatus
+        ),
+      };
+    }
+
+    if (vendor.isBlockedByAdmin) {
+      return {
+        success: false,
+        error: 'यह वेंडर खाता अस्थायी रूप से ब्लॉक है। कृपया डैशली सुपर मॉल ऑफिस से संपर्क करें।',
+      };
+    }
+
+    const expectedPin = vendor.phone.replace(/\D/g, '').slice(-4);
+    if (!expectedPin || cleanPin !== expectedPin) {
+      const failStatus = recordAuthFailure('vendor');
+      return {
+        success: false,
+        error: buildAuthFailureMessage(
+          'गलत वेंडर पिन! कृपया दुकान के पंजीकृत मोबाइल नंबर के अंतिम 4 अंक दर्ज करें।',
+          failStatus
+        ),
+      };
+    }
+
+    resetAuthFailures('vendor');
+    return { success: true, vendor };
+  },
+
+  getAuthLockoutStatus(bucket: AuthLockoutBucket): AuthLockoutStatus {
+    return getAuthLockoutStatus(bucket);
   },
 
   resetRiderPassword(
@@ -8215,6 +8607,263 @@ export const MallStore = {
     saveAndNotify();
     void FirebaseSyncService.deletePayrollRecordInCloud(payrollId);
     return { success: true };
+  },
+
+  // =========================================================================
+  // LIVE CLOUD STOCK SNAPSHOT HYDRATION (Bug 02 Overselling Protection)
+  // =========================================================================
+  applyLiveCloudStockSnapshots(
+    snapshots: Record<
+      string,
+      {
+        stockQuantity: number;
+        branchStock?: Record<string, number>;
+        isBlockedByAdmin?: boolean;
+      }
+    >
+  ): void {
+    if (!snapshots || Object.keys(snapshots).length === 0) return;
+    let changed = false;
+    state.products = state.products.map((prod) => {
+      const live = snapshots[prod.productId];
+      if (!live) return prod;
+      changed = true;
+      return {
+        ...prod,
+        stockQuantity: Math.max(0, Number(live.stockQuantity ?? prod.stockQuantity)),
+        branchStock: live.branchStock ? { ...live.branchStock } : prod.branchStock,
+        isBlockedByAdmin:
+          typeof live.isBlockedByAdmin === 'boolean'
+            ? live.isBlockedByAdmin
+            : prod.isBlockedByAdmin,
+      };
+    });
+    if (changed) {
+      saveAndNotify();
+    }
+  },
+
+  // =========================================================================
+  // MASTER ADMIN 1-CLICK FULL BACKUP, SAFE RESTORE & ROLLBACK (Bug 05)
+  // =========================================================================
+  exportFullBackupSnapshot(): {
+    filename: string;
+    jsonString: string;
+    summary: BackupSummary;
+  } {
+    const exportedAt = new Date().toISOString();
+    const safeStamp = exportedAt.slice(0, 16).replace(/[:T]/g, '-');
+    const payload = {
+      app: 'DashlySuperMall',
+      schemaVersion: 2,
+      exportedAt,
+      data: {
+        settings: state.settings || [],
+        products: state.products || [],
+        orders: state.orders || [],
+        users: state.users || [],
+        staffUsers: state.staffUsers || [],
+        staffAttendanceLogs: state.staffAttendanceLogs || [],
+        jobApplications: state.jobApplications || [],
+        payrollRecords: state.payrollRecords || [],
+        selfReturnRequests: state.selfReturnRequests || [],
+        interHubTransfers: state.interHubTransfers || [],
+        warehouseStockTransfers: state.warehouseStockTransfers || [],
+        procurementInvoices: state.procurementInvoices || [],
+        suppliers: state.suppliers || [],
+        registeredCustomers: state.registeredCustomers || [],
+        ledgerTransactions: state.ledgerTransactions || [],
+        notifications: (state.notifications || []).slice(0, 200),
+      },
+    };
+    const summary: BackupSummary = {
+      exportedAt,
+      schemaVersion: 2,
+      products: payload.data.products.length,
+      orders: payload.data.orders.length,
+      users: payload.data.users.length,
+      staffUsers: payload.data.staffUsers.length,
+      attendanceLogs: payload.data.staffAttendanceLogs.length,
+      jobApplications: payload.data.jobApplications.length,
+      payrollRecords: payload.data.payrollRecords.length,
+      registeredCustomers: payload.data.registeredCustomers.length,
+      branches: payload.data.settings.length,
+    };
+    return {
+      filename: `Dashly_Super_Mall_Backup_${safeStamp}.json`,
+      jsonString: JSON.stringify(payload, null, 2),
+      summary,
+    };
+  },
+
+  inspectBackupSnapshot(rawJson: string): {
+    valid: boolean;
+    summary?: BackupSummary;
+    error?: string;
+  } {
+    try {
+      if (!rawJson || rawJson.length > 25_000_000) {
+        return { valid: false, error: 'बैकअप फाइल खाली या बहुत बड़ी (अधिकतम 25MB) है।' };
+      }
+      const parsed = stripDangerousJsonKeys(JSON.parse(rawJson)) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || parsed.app !== 'DashlySuperMall') {
+        return {
+          valid: false,
+          error: 'यह Dashly Super Mall की मान्य बैकअप फाइल नहीं है। कृपया सही .json फाइल चुनें।',
+        };
+      }
+      const data = parsed.data as Record<string, unknown> | undefined;
+      if (!data || typeof data !== 'object' || !Array.isArray(data.products) || !Array.isArray(data.orders)) {
+        return {
+          valid: false,
+          error: 'बैकअप फाइल का डेटा अधूरा या खराब है (products/orders सूची अनुपस्थित)।',
+        };
+      }
+      const attArr = Array.isArray(data.staffAttendanceLogs)
+        ? data.staffAttendanceLogs
+        : Array.isArray(data.attendanceLogs)
+        ? data.attendanceLogs
+        : [];
+      const summary: BackupSummary = {
+        exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+        schemaVersion: Number(parsed.schemaVersion || 1),
+        products: data.products.length,
+        orders: data.orders.length,
+        users: Array.isArray(data.users) ? data.users.length : 0,
+        staffUsers: Array.isArray(data.staffUsers) ? data.staffUsers.length : 0,
+        attendanceLogs: attArr.length,
+        jobApplications: Array.isArray(data.jobApplications) ? data.jobApplications.length : 0,
+        payrollRecords: Array.isArray(data.payrollRecords) ? data.payrollRecords.length : 0,
+        registeredCustomers: Array.isArray(data.registeredCustomers) ? data.registeredCustomers.length : 0,
+        branches: Array.isArray(data.settings) ? data.settings.length : 0,
+      };
+      return { valid: true, summary };
+    } catch {
+      return {
+        valid: false,
+        error: 'JSON फाइल पढ़ी नहीं जा सकी। कृपया मान्य Dashly बैकअप फाइल अपलोड करें।',
+      };
+    }
+  },
+
+  restoreFromBackupSnapshot(rawJson: string): {
+    success: boolean;
+    summary?: BackupSummary;
+    rollbackSaved?: boolean;
+    error?: string;
+  } {
+    const check = MallStore.inspectBackupSnapshot(rawJson);
+    if (!check.valid || !check.summary) {
+      return { success: false, error: check.error || 'अमान्य बैकअप फाइल।' };
+    }
+
+    // Step 1: Automatically save a Pre-Restore Rollback Snapshot so Master Admin can undo in 1 click
+    let rollbackSaved = false;
+    if (typeof window !== 'undefined') {
+      try {
+        const preSnapshot = MallStore.exportFullBackupSnapshot();
+        window.localStorage.setItem(PRE_RESTORE_ROLLBACK_KEY, preSnapshot.jsonString);
+        rollbackSaved = true;
+      } catch {
+        rollbackSaved = false;
+      }
+    }
+
+    // Step 2: Apply validated backup collections cleanly without breaking current login session
+    const parsed = stripDangerousJsonKeys(JSON.parse(rawJson)) as {
+      data: Record<string, unknown>;
+    };
+    const data = parsed.data;
+
+    if (Array.isArray(data.settings) && data.settings.length > 0) {
+      state.settings = data.settings as SystemSetting[];
+    }
+    if (Array.isArray(data.products)) {
+      state.products = (data.products as Product[]).map((p) => ({
+        ...p,
+        photoUrl: resolveProductImageUrl(p.photoUrl, p.categoryType, p.productId),
+      }));
+    }
+    if (Array.isArray(data.orders)) {
+      state.orders = data.orders as Order[];
+    }
+    if (Array.isArray(data.users) && data.users.length > 0) {
+      state.users = data.users as User[];
+    }
+    if (Array.isArray(data.staffUsers) && data.staffUsers.length > 0) {
+      state.staffUsers = data.staffUsers as StaffUser[];
+    }
+    if (Array.isArray(data.staffAttendanceLogs)) {
+      state.staffAttendanceLogs = data.staffAttendanceLogs as StaffAttendanceRecord[];
+    } else if (Array.isArray(data.attendanceLogs)) {
+      state.staffAttendanceLogs = data.attendanceLogs as StaffAttendanceRecord[];
+    }
+    if (Array.isArray(data.jobApplications)) {
+      state.jobApplications = data.jobApplications as JobApplication[];
+    }
+    if (Array.isArray(data.payrollRecords)) {
+      state.payrollRecords = data.payrollRecords as StaffPayrollRecord[];
+    }
+    if (Array.isArray(data.selfReturnRequests)) {
+      state.selfReturnRequests = data.selfReturnRequests as SelfReturnRequest[];
+    }
+    if (Array.isArray(data.interHubTransfers)) {
+      state.interHubTransfers = data.interHubTransfers as InterHubTransfer[];
+    }
+    if (Array.isArray(data.warehouseStockTransfers)) {
+      state.warehouseStockTransfers = data.warehouseStockTransfers as WarehouseStockTransfer[];
+    }
+    if (Array.isArray(data.procurementInvoices)) {
+      state.procurementInvoices = data.procurementInvoices as ProcurementInvoice[];
+    }
+    if (Array.isArray(data.suppliers)) {
+      state.suppliers = data.suppliers as SupplierBuyerAccount[];
+    }
+    if (Array.isArray(data.registeredCustomers)) {
+      state.registeredCustomers = data.registeredCustomers as RegisteredCustomerRecord[];
+    }
+    if (Array.isArray(data.ledgerTransactions)) {
+      state.ledgerTransactions = data.ledgerTransactions as LedgerTransaction[];
+    }
+
+    saveAndNotify();
+    return {
+      success: true,
+      summary: check.summary,
+      rollbackSaved,
+    };
+  },
+
+  getPreRestoreRollbackInfo(): { available: boolean; savedAt?: string } {
+    if (typeof window === 'undefined') return { available: false };
+    try {
+      const raw = window.localStorage.getItem(PRE_RESTORE_ROLLBACK_KEY);
+      if (!raw) return { available: false };
+      const check = MallStore.inspectBackupSnapshot(raw);
+      if (!check.valid || !check.summary) return { available: false };
+      return { available: true, savedAt: check.summary.exportedAt };
+    } catch {
+      return { available: false };
+    }
+  },
+
+  rollbackLastRestore(): { success: boolean; summary?: BackupSummary; error?: string } {
+    if (typeof window === 'undefined') {
+      return { success: false, error: 'रोलबैक स्नैपशॉट उपलब्ध नहीं है।' };
+    }
+    try {
+      const raw = window.localStorage.getItem(PRE_RESTORE_ROLLBACK_KEY);
+      if (!raw) {
+        return { success: false, error: 'वापस जाने के लिए कोई पिछला रोलबैक स्नैपशॉट नहीं मिला।' };
+      }
+      const res = MallStore.restoreFromBackupSnapshot(raw);
+      if (res.success) {
+        window.localStorage.removeItem(PRE_RESTORE_ROLLBACK_KEY);
+      }
+      return res;
+    } catch {
+      return { success: false, error: 'रोलबैक करने में त्रुटि आई।' };
+    }
   },
 };
 

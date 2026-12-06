@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Lock,
   Smartphone,
@@ -10,9 +10,10 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  Clock,
 } from 'lucide-react';
 import { StaffUser, PortalMode } from '../types';
-import { MallStore, isSandboxPreviewHost } from '../services/store';
+import { MallStore, isSandboxPreviewHost, formatLockoutDurationHi } from '../services/store';
 import { FirebaseSyncService } from '../services/firebaseSync';
 
 interface StaffLoginModalProps {
@@ -34,6 +35,20 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [lockStatus, setLockStatus] = useState(() => MallStore.getAuthLockoutStatus('staff'));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setLockStatus(MallStore.getAuthLockoutStatus('staff'));
+    const timer = window.setInterval(() => {
+      const next = MallStore.getAuthLockoutStatus('staff');
+      setLockStatus(next);
+      if (!next.isLocked) {
+        setError((prev) => (prev && prev.includes('सुरक्षा लॉक सक्रिय') ? null : prev));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -102,6 +117,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
     e.preventDefault();
     setError(null);
     const res = MallStore.loginStaff(email, password);
+    setLockStatus(MallStore.getAuthLockoutStatus('staff'));
     if (res.success && res.staff) {
       setSuccessMsg(`सफलतापूर्वक लॉगिन: ${res.staff.name}`);
       const targetMode = mapRoleToPortal(res.staff.role);
@@ -202,8 +218,27 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
             </div>
           )}
 
+          {/* Active Lockout Countdown Banner */}
+          {lockStatus.isLocked && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 text-amber-950 rounded-xl flex items-start gap-2.5 text-xs">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-black">
+                  🔒 सुरक्षा लॉगिन लॉक सक्रिय (5 मिनट ऑटो-लॉक)
+                </div>
+                <div>
+                  5 बार गलत प्रयास होने के कारण पासवर्ड लॉगिन अस्थायी रूप से रोका गया है। कृपया{' '}
+                  <strong className="font-mono text-rose-700">
+                    {formatLockoutDurationHi(lockStatus.remainingSeconds)}
+                  </strong>{' '}
+                  बाद पुनः प्रयास करें।
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Feedback messages */}
-          {error && (
+          {error && !lockStatus.isLocked && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-900 rounded-xl flex items-center gap-2 text-xs">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
               <span>{error}</span>
@@ -289,12 +324,29 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
               </div>
             </div>
 
+            {!lockStatus.isLocked && lockStatus.failedAttempts > 0 && (
+              <div className="text-[11px] font-semibold text-amber-800 bg-amber-50/80 border border-amber-200 rounded-lg px-3 py-1.5 flex items-center justify-between">
+                <span>सुरक्षा सीमा: लगातार 5 गलत प्रयासों पर 5 मिनट का ऑटो-लॉक</span>
+                <span className="font-black">बचे प्रयास: {lockStatus.remainingAttempts}/5</span>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2"
+              disabled={lockStatus.isLocked}
+              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2"
             >
-              <KeyRound className="w-4 h-4 text-amber-400" />
-              <span>पासवर्ड से लॉगिन करें (Log In)</span>
+              {lockStatus.isLocked ? (
+                <>
+                  <Clock className="w-4 h-4 text-amber-200" />
+                  <span>लॉगिन लॉक · {formatLockoutDurationHi(lockStatus.remainingSeconds)} शेष</span>
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  <span>पासवर्ड से लॉगिन करें (Log In)</span>
+                </>
+              )}
             </button>
           </form>
 
@@ -445,7 +497,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
             <div className="pt-3 border-t border-slate-100 flex items-center gap-2 text-[11px] text-slate-500">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>
-                लाइव सुरक्षा लॉक सक्रिय: 5 गलत प्रयासों पर ऑटो-लॉक व Firebase सर्वर-साइड सुरक्षा नियम लागू हैं।
+                लाइव सुरक्षा लॉक सक्रिय: 5 गलत प्रयासों पर 5 मिनट का ऑटो-लॉक व Firebase सर्वर-साइड सुरक्षा नियम लागू हैं।
               </span>
             </div>
           )}
