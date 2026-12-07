@@ -413,11 +413,21 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
         </div>
 
         {/* Footer Action */}
-        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-          <span className="flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5 text-emerald-700" />
-            <span>अंतिम अपडेट: 2026 · Dashly Super Mall</span>
-          </span>
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-emerald-700" />
+              <span>अंतिम अपडेट: 2026 · Dashly Super Mall</span>
+            </span>
+            <a
+              href="/privacy-policy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-700 hover:text-emerald-900 font-bold underline"
+            >
+              वेब पेज लिंक (/privacy-policy.html)
+            </a>
+          </div>
           <button
             type="button"
             onClick={handleClose}

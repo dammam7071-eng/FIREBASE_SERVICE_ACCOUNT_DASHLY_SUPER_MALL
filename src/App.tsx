@@ -137,7 +137,11 @@ export default function App() {
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false);
   const [isStaffLoginOpen, setIsStaffLoginOpen] = useState(false);
   const [isShareLinksOpen, setIsShareLinksOpen] = useState(false);
-  const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false);
+  const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const m = (new URLSearchParams(window.location.search).get('mode') || '').toLowerCase().trim();
+    return m === 'privacy' || m === 'privacy-policy' || m === 'delete-account';
+  });
   const [isCookiePrefsOpen, setIsCookiePrefsOpen] = useState(false);
   const [isCareersModalOpen, setIsCareersModalOpen] = useState(() => {
     if (typeof window === 'undefined') return false;

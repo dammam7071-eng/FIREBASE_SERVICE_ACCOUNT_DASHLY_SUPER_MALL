@@ -51,7 +51,7 @@
         ]
       },
       {
-        "source": "/@(robots.txt|sitemap.xml)",
+        "source": "/@(robots.txt|sitemap.xml|privacy-policy.html)",
         "headers": [
           {
             "key": "Cache-Control",
