@@ -514,6 +514,9 @@ export const NoonLocationAddressFlow: React.FC<NoonLocationAddressFlowProps> = (
   const [termsAccepted, setTermsAccepted] = useState<boolean>(
     Boolean(customerProfile.termsAccepted)
   );
+  const [ageConsentConfirmed, setAgeConsentConfirmed] = useState<boolean>(
+    Boolean(customerProfile.termsAccepted)
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
   // Sync whenever modal opens
@@ -532,6 +535,7 @@ export const NoonLocationAddressFlow: React.FC<NoonLocationAddressFlowProps> = (
     setReceiverName(customerProfile.name || '');
     setReceiverPhone(customerProfile.phone || '');
     setTermsAccepted(Boolean(customerProfile.termsAccepted));
+    setAgeConsentConfirmed(Boolean(customerProfile.termsAccepted));
     setFormError(null);
     setGpsNotice(null);
   }, [isOpen, initialStep, selectedBranchId, customerProfile]);
@@ -625,6 +629,14 @@ export const NoonLocationAddressFlow: React.FC<NoonLocationAddressFlowProps> = (
         isHindi
           ? 'आगे बढ़ने के लिए नियम व शर्तें स्वीकार करें।'
           : 'Please accept Terms & Conditions to save.'
+      );
+      return;
+    }
+    if (!ageConsentConfirmed) {
+      setFormError(
+        isHindi
+          ? 'आगे बढ़ने के लिए 18+ आयु की पुष्टि (या अभिभावक की सहमति) स्वीकार करें।'
+          : 'Please confirm you are 18+ or using with parent/guardian consent.'
       );
       return;
     }
@@ -1007,6 +1019,21 @@ export const NoonLocationAddressFlow: React.FC<NoonLocationAddressFlowProps> = (
                       {isHindi ? 'पढ़ें' : 'Read'}
                     </button>
                   )}
+                </span>
+              </label>
+
+              {/* 18+ / Parental Consent Confirmation (DPDP Act Section 9) */}
+              <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ageConsentConfirmed}
+                  onChange={(e) => setAgeConsentConfirmed(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 accent-emerald-600 rounded shrink-0"
+                />
+                <span className="text-[11px] text-slate-600 leading-relaxed">
+                  {isHindi
+                    ? 'मैं पुष्टि करता/करती हूँ कि मेरी आयु 18+ वर्ष है (या 18 वर्ष से कम होने पर अभिभावक की सहमति से उपयोग कर रहा/रही हूँ)।'
+                    : 'I confirm I am 18+ years old (or using with parent/legal guardian consent under DPDP Act).'}
                 </span>
               </label>
             </div>

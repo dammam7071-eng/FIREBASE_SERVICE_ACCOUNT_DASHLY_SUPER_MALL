@@ -566,6 +566,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   );
   const [regGpsMessage, setRegGpsMessage] = useState<string | null>(null);
   const [regAgreed, setRegAgreed] = useState(customerProfile.termsAccepted || false);
+  const [regAgeConfirmed, setRegAgeConfirmed] = useState(customerProfile.termsAccepted || false);
   const [regError, setRegError] = useState<string | null>(null);
 
   const [customerName, setCustomerName] = useState(customerProfile.name || '');
@@ -1183,6 +1184,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     e.preventDefault();
     if (!regAgreed) {
       setRegError('पंजीकरण पूरा करने के लिए नियम एवं गढ़ी कोर्ट (Gadhi Court) का कानूनी क्षेत्राधिकार स्वीकार करना आवश्यक है।');
+      return;
+    }
+    if (!regAgeConfirmed) {
+      setRegError('पंजीकरण के लिए 18+ आयु की पुष्टि या 18 वर्ष से कम होने पर अभिभावक की सहमति स्वीकार करना आवश्यक है।');
       return;
     }
     if (!regName.trim() || !regPhone.trim()) {
@@ -2034,12 +2039,24 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     मैंने सभी नियम पढ़ लिए हैं तथा गढ़ी कोर्ट (Gadhi Court) के कानूनी क्षेत्राधिकार को पूर्णतः स्वीकार करता/करती हूँ।
                   </span>
                 </label>
+
+                <label className="flex items-start gap-2.5 pt-1 border-t border-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={regAgeConfirmed}
+                    onChange={(e) => setRegAgeConfirmed(e.target.checked)}
+                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 mt-0.5 shrink-0"
+                  />
+                  <span className="text-[11px] font-bold text-slate-800 leading-tight">
+                    मैं पुष्टि करता/करती हूँ कि मेरी आयु <strong>18 वर्ष या अधिक</strong> है (अथवा 18 वर्ष से कम होने पर मैं अपने माता-पिता / अभिभावक की स्पष्ट सहमति से यह खाता बना रहा/रही हूँ — DPDP Act)।
+                  </span>
+                </label>
               </div>
 
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={!regAgreed}
+                  disabled={!regAgreed || !regAgeConfirmed}
                   className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2"
                 >
                   <CheckCircle className="w-4 h-4" />

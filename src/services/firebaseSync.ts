@@ -1342,15 +1342,17 @@ export const FirebaseSyncService = {
     }
   },
 
-  async deleteCustomerProfileInCloud(): Promise<void> {
+  async deleteCustomerProfileInCloud(): Promise<boolean> {
     const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    if (!user || !user.emailVerified) return false;
     const uid = sanitizeId(user.uid);
     const path = `customer_profiles/${uid}`;
     try {
       await deleteDoc(doc(db, 'customer_profiles', uid));
+      return true;
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
+      return false;
     }
   },
 

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { Copy, Check, X, ShieldCheck, Smartphone, Crown, Truck, Store, Lock, Camera, GraduationCap } from 'lucide-react';
+import { Copy, Check, X, ShieldCheck, Smartphone, Crown, Truck, Store, Lock, Camera, GraduationCap, Cookie } from 'lucide-react';
 import { Navbar, UrlPortalScope } from './components/Navbar';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { MallStore, BRANCHES, BRAND_LOGO_IMAGE, isSandboxPreviewHost } from './services/store';
 import { FirebaseSyncService } from './services/firebaseSync';
 import { PortalMode, Order, StaffUser } from './types';
@@ -137,6 +138,7 @@ export default function App() {
   const [isStaffLoginOpen, setIsStaffLoginOpen] = useState(false);
   const [isShareLinksOpen, setIsShareLinksOpen] = useState(false);
   const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false);
+  const [isCookiePrefsOpen, setIsCookiePrefsOpen] = useState(false);
   const [isCareersModalOpen, setIsCareersModalOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     const m = (new URLSearchParams(window.location.search).get('mode') || '').toLowerCase().trim();
@@ -462,11 +464,12 @@ export default function App() {
             </div>
             <div className="text-[10px] text-amber-200/85">
               शिकायत अधिकारी (Grievance Officer):{' '}
-              <span className="font-bold text-white">Bharat Kumar Luhar</span> · हेल्पलाइन:{' '}
+              <span className="font-bold text-white">Bharat Kumar Luhar</span> · ईमेल:{' '}
+              <span className="font-mono font-bold text-amber-200">dammam7071@gmail.com</span> · हेल्पलाइन:{' '}
               <span className="font-mono font-bold text-amber-200">{branchSetting.customerCareNumber}</span>
             </div>
             <div className="text-[10px] text-amber-200/75">
-              Consumer Protection E-Commerce Rules 2020 · GST Sec 52 · कानूनी क्षेत्राधिकार:{' '}
+              DPDP Act 2023 · Consumer Protection E-Commerce Rules 2020 · कानूनी क्षेत्राधिकार:{' '}
               <span className="font-semibold text-amber-200">गढ़ी / बांसवाड़ा कोर्ट (Rajasthan)</span>
             </div>
             <div className="pt-1 flex items-center justify-center sm:justify-end gap-2 flex-wrap">
@@ -484,7 +487,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-amber-300/40 text-amber-200 text-[10px] font-bold transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-3 h-3 text-amber-300" />
-                <span>शिकायत अधिकारी · रिटर्न पॉलिसी · नियम व शर्तें</span>
+                <span>शिपिंग · रिटर्न · शिकायत व नियम</span>
               </button>
               <button
                 type="button"
@@ -493,6 +496,14 @@ export default function App() {
               >
                 <Lock className="w-3 h-3 text-amber-300" />
                 <span>Privacy Policy &amp; Delete Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCookiePrefsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-amber-300/40 text-amber-200 text-[10px] font-bold transition-colors cursor-pointer"
+              >
+                <Cookie className="w-3 h-3 text-amber-300" />
+                <span>कुकीज़ व सहमति (Cookies)</span>
               </button>
             </div>
           </div>
@@ -540,6 +551,10 @@ export default function App() {
             onClose={() => setIsPrivacyPolicyOpen(false)}
             branchSetting={branchSetting}
             customerProfile={storeState.customerProfile}
+            onOpenCookieSettings={() => {
+              setIsPrivacyPolicyOpen(false);
+              setIsCookiePrefsOpen(true);
+            }}
           />
         )}
 
@@ -553,6 +568,15 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <CookieConsentBanner
+        forceOpen={isCookiePrefsOpen}
+        onCloseForceOpen={() => setIsCookiePrefsOpen(false)}
+        onOpenPrivacyPolicy={() => {
+          setIsCookiePrefsOpen(false);
+          setIsPrivacyPolicyOpen(true);
+        }}
+      />
 
         {/* Isolated Portal Links Modal (Only visible in Staff/Admin/Preview scope) */}
         {isShareLinksOpen && (

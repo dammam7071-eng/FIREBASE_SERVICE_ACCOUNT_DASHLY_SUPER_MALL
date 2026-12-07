@@ -42,6 +42,7 @@ import {
   isOrderReturnedOrCancelled,
 } from '../types';
 import { generateLogisticsBarcode, extractShortCode } from '../utils/parcelLabel';
+import { withdrawOptionalConsent } from '../utils/consent';
 import {
   CloudStaffAccessInfo,
   FirebaseSyncService,
@@ -3278,9 +3279,26 @@ export const MallStore = {
     void FirebaseSyncService.syncCustomerProfileToCloud(state.customerProfile).catch(console.error);
   },
 
-  deleteCustomerAccount(): { success: boolean } {
+  withdrawCustomerConsent(): { success: boolean } {
+    withdrawOptionalConsent();
+    state.customerProfile = {
+      ...state.customerProfile,
+      currentLiveAddress: undefined,
+      currentLiveCoords: undefined,
+      termsAccepted: false,
+      termsAcceptedAt: undefined,
+    };
+    saveAndNotify();
+    void FirebaseSyncService.syncCustomerProfileToCloud(state.customerProfile).catch(console.error);
+    return { success: true };
+  },
+
+  deleteCustomerAccount(): { success: boolean; cloudDeleteTriggered: boolean } {
     const prevPhone = state.customerProfile.phone;
     const prevName = state.customerProfile.name;
+    const normalizedPrevPhone = prevPhone ? prevPhone.replace(/\D/g, '').slice(-10) : '';
+
+    withdrawOptionalConsent();
 
     state.customerProfile = {
       isRegistered: false,
@@ -3302,11 +3320,18 @@ export const MallStore = {
       state.notifications = state.notifications.filter(
         (n) => n.phone !== prevPhone && n.recipientName !== prevName
       );
+      if (normalizedPrevPhone) {
+        state.registeredCustomers = (state.registeredCustomers || []).filter(
+          (c) => (c.phone || '').replace(/\D/g, '').slice(-10) !== normalizedPrevPhone
+        );
+      }
     }
 
+    const cloudSession = FirebaseSyncService.getSession();
+    const cloudDeleteTriggered = Boolean(cloudSession.uid && cloudSession.emailVerified);
     saveAndNotify();
     void FirebaseSyncService.deleteCustomerProfileInCloud().catch(console.error);
-    return { success: true };
+    return { success: true, cloudDeleteTriggered };
   },
 
   setBranch(branchId: string) {
